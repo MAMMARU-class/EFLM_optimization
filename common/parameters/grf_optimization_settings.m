@@ -11,8 +11,12 @@ cfg.initial=[1 deg2rad(50) .30 .15 .5];
 cfg.minGaitDuration=.25; cfg.broadStarts=500000; cfg.localStarts=10000;
 cfg.save_interval=2000; cfg.narrowNodes=1201; cfg.parallelWorkers=20;
 cfg.w1=5; cfg.w2=1; cfg.targetSpeed=4; cfg.targetCoT=.3;
+cfg.objectiveKind='speed_cot_targets';
 cfg.model='stage1_point_mass';
-if strcmp(kind,'bspline'), cfg.model='stage1_bspline'; end
+if strcmp(kind,'bspline')
+ cfg.model='stage1_bspline';
+ cfg.objectiveKind='maximize_speed';
+end
 cfg.method=['independent_stance_time_' kind];
 basic={'vx0','thetaL','r0','stanceTime','duty'};
 for j=1:numel(basic)
@@ -30,6 +34,13 @@ for name=fieldnames(overrides)'
   error('EFLM:UnknownSetting','Unsupported setting for layout 4: %s',name{1});
  end
  cfg.(name{1})=overrides.(name{1});
+end
+if ~(ischar(cfg.objectiveKind) || (isstring(cfg.objectiveKind) && isscalar(cfg.objectiveKind)))
+ error('EFLM:ObjectiveKind','objectiveKind must be a scalar string or character vector.');
+end
+cfg.objectiveKind=char(cfg.objectiveKind);
+if ~ismember(cfg.objectiveKind,{'speed_cot_targets','maximize_speed'})
+ error('EFLM:ObjectiveKind','Unknown objectiveKind: %s',cfg.objectiveKind);
 end
 for name={'controlCount','broadStarts','localStarts','save_interval','nodes','narrowNodes','finalNodes','parallelWorkers'}
  validateattributes(cfg.(name{1}),{'numeric'},{'scalar','finite','integer','positive'});

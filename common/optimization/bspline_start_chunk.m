@@ -6,7 +6,11 @@ path=fullfile(folder,sprintf('%s_points_%05d.mat',label,chunk));
 nv=numel(cfg.lower);
 if isfile(path)
  saved=load(path); points=saved.points;
- if saved.total~=total || saved.first~=first || size(points,1)~=count || size(points,2)~=nv
+ allowedTotal=total;
+ if strcmp(label,'broad') && isfield(cfg,'checkpointBroadTotal')
+  allowedTotal=[total cfg.checkpointBroadTotal];
+ end
+ if ~ismember(saved.total,allowedTotal) || saved.first~=first || size(points,1)~=count || size(points,2)~=nv
   error('EFLM:ResumeSettings','Start-point chunk does not match settings.');
  end
  return;

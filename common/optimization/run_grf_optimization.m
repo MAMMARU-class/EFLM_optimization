@@ -20,10 +20,21 @@ if isempty(resumeFolder)
   copyfile(fullfile(root,entry{1}),fullfile(folder,'source',entry{1}));
  end
 else
- if ~isempty(fieldnames(overrides))
-  error('EFLM:ResumeSettings','Pass only resumeFolder and finishBroadEarly; saved settings are authoritative.');
- end
  saved=load(fullfile(resumeFolder,'settings.mat'),'cfg','p'); cfg=saved.cfg; p=saved.p;
+ if isfield(overrides,'broadStarts')
+  requestedBroadStarts=overrides.broadStarts;
+  validateattributes(requestedBroadStarts,{'numeric'},{'scalar','integer','positive'});
+  if requestedBroadStarts>cfg.broadStarts || ...
+     mod(requestedBroadStarts,cfg.save_interval)~=0
+   error('EFLM:ResumeSettings','broadStarts must be no greater than the saved plan and divisible by save_interval.');
+  end
+  cfg.checkpointBroadTotal=cfg.broadStarts;
+  cfg.broadStarts=requestedBroadStarts;
+  overrides=rmfield(overrides,'broadStarts');
+ end
+ if ~isempty(fieldnames(overrides))
+  error('EFLM:ResumeSettings','Pass only resumeFolder, broadStarts and finishBroadEarly.');
+ end
  if cfg.layoutVersion==2 && strcmp(kind,'hermite') && ~finishBroadEarly
   [result,folder]=main_stage1(struct('resumeFolder',resumeFolder)); return;
  end
@@ -69,6 +80,7 @@ for axis={'x','z'}
 end
 fid=fopen(fullfile(folder,'report.txt'),'w');
 fprintf(fid,'%s, layout %d\n',kind,cfg.layoutVersion);
+if isfield(cfg,'objectiveKind'), fprintf(fid,'Objective: %s\n',cfg.objectiveKind); end
 fprintf(fid,'Variables: %d; equalities: 2; effective dimension: %d\n',numel(cfg.initial),numel(cfg.initial)-2);
 fprintf(fid,'Broad: %d/%d starts at %d nodes; narrow: %d at %d nodes; checkpoint: %d starts\n',...
  result.stageStats.global.starts,cfg.broadStarts,cfg.nodes,result.stageStats.local.starts,cfg.narrowNodes,cfg.save_interval);

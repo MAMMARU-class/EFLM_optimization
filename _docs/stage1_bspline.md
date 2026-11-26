@@ -2,6 +2,12 @@
 
 `run_stage1_bspline()` uses cubic open-uniform B-splines.
 `run_stage1_optimization()` uses Hermite / Catmull-Rom curves.
+For new B-spline runs, `objectiveKind='maximize_speed'` minimizes
+`-speed^2` (speed is distance divided by the full gait period). To retain the
+previous weighted speed/CoT targets, set
+`run_stage1_bspline(struct('objectiveKind','speed_cot_targets'))` and supply
+any other desired overrides in the same struct. Resume uses the objective
+saved in `settings.mat`; existing logs keep their original objective.
 Both use 11 controls in each axis, zero endpoints and the same search settings:
 500,000 broad starts at 121 stance nodes, 10,000 narrow starts at 1,201 nodes,
 1,201 final verification nodes, 20 process workers, checkpoints every 2,000

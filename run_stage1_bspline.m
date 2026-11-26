@@ -28,6 +28,14 @@ if nargin<1
     overrides.localRadius = 0.15;            % normalized narrow-box radius
     overrides.seed = 20261103;
 
+    % Cost function (objectiveKind):
+    %   'maximize_speed': J = -(distance / period)^2 = -meanSpeed^2.
+    %     Minimizing J maximizes the cycle-average speed. CoT is not penalized.
+    %   'speed_cot_targets':
+    %     J = w1*((meanSpeed-targetSpeed)/targetSpeed)^2 ...
+    %       + w2*((CoT-targetCoT)/targetCoT)^2.
+    %     Minimizing J approaches both targets with their relative weights.
+    overrides.objectiveKind = 'maximize_speed';
     overrides.targetSpeed = 4;               % cycle-average speed [m/s]
     overrides.targetCoT = 0.3;
     overrides.w1 = 5;

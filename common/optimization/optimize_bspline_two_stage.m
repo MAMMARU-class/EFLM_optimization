@@ -25,6 +25,8 @@ options=optimoptions('fmincon','Algorithm',cfg.algorithm,'Display','off',...
 ms=MultiStart('Display','off','UseParallel',cfg.useParallel,'StartPointsToRun','all','MaxTime',Inf);
 checkpoints=fullfile(folder,'checkpoints');
 if ~isfolder(checkpoints), mkdir(checkpoints); end
+checkpointBroadTotal=cfg.broadStarts;
+if isfield(cfg,'checkpointBroadTotal'), checkpointBroadTotal=cfg.checkpointBroadTotal; end
 broadLimit=cfg.broadStarts;
 stopFile=fullfile(checkpoints,'broad_early_stop.mat');
 if isfile(stopFile)
@@ -45,7 +47,8 @@ elseif finishBroadEarly
   saved=load(path,'record'); record=saved.record;
   first=(cutoffChunk-1)*cfg.save_interval+1;
   last=min(cutoffChunk*cfg.save_interval,cfg.broadStarts);
-  if record.first~=first || record.last~=last || record.total~=cfg.broadStarts
+  if record.first~=first || record.last~=last || ...
+     ~ismember(record.total,[cfg.broadStarts checkpointBroadTotal])
    error('EFLM:ResumeSettings','Broad checkpoint %s does not match saved settings.',path);
   end
   completedChunks=cutoffChunk;
@@ -129,7 +132,9 @@ result.broadCompletedStarts=broadLimit;
    path=fullfile(checkpoints,sprintf('%s_%05d.mat',label,chunk));
    if isfile(path)
     saved=load(path,'record'); record=saved.record;
-    if record.first~=first || record.last~=last || record.total~=total
+    allowedTotal=total;
+    if strcmp(label,'broad'), allowedTotal=[total checkpointBroadTotal]; end
+    if record.first~=first || record.last~=last || ~ismember(record.total,allowedTotal)
      error('EFLM:ResumeSettings','Checkpoint %s does not match start positions.',path);
     end
    else
