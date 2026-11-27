@@ -9,9 +9,25 @@ options=optimoptions('fmincon','Algorithm',cfg.algorithm,'Display','off',...
  'ConstraintTolerance',cfg.constraintTolerance,'StepTolerance',cfg.stepTolerance,'OutputFcn',@finished);
 ms=MultiStart('Display','off','UseParallel',cfg.useParallel,'StartPointsToRun','all');
 checkpoints=fullfile(folder,'checkpoints'); if ~isfolder(checkpoints), mkdir(checkpoints); end
+earlyBroadTotal=[];
+if isfield(cfg,'finishBroadEarly') && cfg.finishBroadEarly
+ for chunk=1:ceil(cfg.broadStarts/cfg.save_interval)
+  recordPath=fullfile(checkpoints,sprintf('broad_%05d.mat',chunk));
+  if ~isfile(recordPath), break; end
+  saved=load(recordPath,'record'); record=saved.record;
+  expectedFirst=(chunk-1)*cfg.save_interval+1;
+  assert(record.first==expectedFirst && record.total==cfg.broadStarts,...
+   'Broad checkpoint sequence or original run total does not match.');
+  earlyBroadTotal=record.last;
+ end
+ assert(~isempty(earlyBroadTotal),'No completed broad checkpoint is available.');
+ fprintf('Finishing broad after %d completed starts (original target %d).\n',...
+  earlyBroadTotal,cfg.broadStarts);
+end
 best=(cfg.initial-lo)./span; stats=struct;
 for stage=1:2
  label='broad'; total=cfg.broadStarts; lb=zeros(1,n); ub=ones(1,n);
+ if stage==1 && ~isempty(earlyBroadTotal), total=earlyBroadTotal; end
  if stage==2
   label='narrow'; total=cfg.localStarts; cfg.nodes=cfg.narrowNodes;
   lb=max(0,best-cfg.localRadius); ub=min(1,best+cfg.localRadius);
@@ -23,20 +39,51 @@ for stage=1:2
   recordPath=fullfile(checkpoints,sprintf('%s_%05d.mat',label,chunk));
   if isfile(recordPath)
    s=load(recordPath,'record'); record=s.record;
-   assert(record.first==first && record.last==last && record.total==total,'Checkpoint mismatch.');
+   savedTotal=total;
+   if stage==1 && ~isempty(earlyBroadTotal), savedTotal=cfg.broadStarts; end
+   assert(record.first==first && record.last==last && record.total==savedTotal,...
+    'Checkpoint mismatch: existing narrow results use another localStarts setting.');
   else
-   pointPath=fullfile(checkpoints,sprintf('%s_points_%05d.mat',label,chunk));
+   pointTag=sprintf('%s_points_%05d.mat',label,chunk);
+   if stage==2 && isfield(cfg,'requestedLocalStarts')
+    pointTag=sprintf('narrow_points_%d_%05d.mat',total,chunk);
+   end
+   pointPath=fullfile(checkpoints,pointTag);
    if isfile(pointPath)
     s=load(pointPath); points=s.points;
-    assert(isequal(s.lb,lb)&&isequal(s.ub,ub)&&s.total==total,'Start bounds mismatch.');
+    validPointTotal=s.total==total;
+    if stage==2 && isfield(cfg,'requestedLocalStarts')
+     validPointTotal=validPointTotal || s.total>=total;
+    end
+    assert(isequal(s.lb,lb)&&isequal(s.ub,ub)&&validPointTotal && ...
+     size(points,1)==last-first+1,'Start bounds mismatch.');
    else
     stream=RandStream('mt19937ar','Seed',mod(cfg.seed+chunk-1+(stage-1)*1e9,2^32));
     points=lb+rand(stream,last-first+1,n).*(ub-lb);
+    if isfield(cfg,'automaticTiming') && cfg.automaticTiming
+     % Sample the coupled (T_st,D) wedge inside this stage's box.
+     timeLo=lo(1)+lb(1)*span(1); timeHi=lo(1)+ub(1)*span(1);
+     dutyLo=lo(2)+lb(2)*span(2); dutyHi=lo(2)+ub(2)*span(2);
+     minPeriod=max(cfg.minGaitDuration,cfg.minimumNecessaryTime);
+     flightMax=cfg.maximumFlightTime;
+     dutyLo=max([dutyLo,timeLo/(timeLo+flightMax),1-flightMax/minPeriod]);
+     dutyHi=min(dutyHi,timeHi/minPeriod);
+     assert(dutyLo<=dutyHi,'No feasible timing in the start-point box.');
+     duty=dutyLo+rand(stream,size(points,1),1)*(dutyHi-dutyLo);
+     timeMin=max(timeLo,duty*minPeriod);
+     timeMax=min(timeHi,duty./(1-duty)*flightMax);
+     assert(all(timeMin<=timeMax),'Invalid coupled time bounds.');
+     stance=timeMin+rand(stream,size(points,1),1).*(timeMax-timeMin);
+     points(:,1)=(stance-lo(1))/span(1);
+     points(:,2)=(duty-lo(2))/span(2);
+    end
     if stage==1
      z=points(:,cfg.index.fz); points(:,cfg.index.fz)=z./sum(z,2);
      % A force-shaped seed directed toward the requested horizontal impulse.
      for j=1:size(points,1)
-      a=lo+points(j,:).*span; b=prescribed_start_motion(a,p,3,cfg);
+      a=lo+points(j,:).*span;
+      seedCfg=cfg; seedCfg.deriveInitialHeight=false; % Seed force generation does not require a feasible height.
+      b=prescribed_start_motion(a,p,3,seedCfg);
       ep=bspline_operators(cfg.controlCount,1);
       cap=max(0,p.frictionCoefficient*b.grf.cz(3:end-1))';
       shape=rand(stream,1,numel(cap)).*cap;
@@ -89,6 +136,10 @@ if result.valid, result.status='feasible_within_sampled_constraints'; end
    if ~startsWith(ME.identifier,'EFLM:'), rethrow(ME); end
    r=struct('success',false,'objective',cfg.penalty+sum(x.^2),'maxViolation',Inf,...
     'constraintEnvelope',ones(18+cfg.shapeConstraintCount+5,1),'equalityConstraints',ones(3,1));
+   if isfield(cfg,'maximumFlightTime'), r.constraintEnvelope(end+1)=1; end
+   if isfield(cfg,'deriveInitialHeight') && cfg.deriveInitialHeight
+    r.equalityConstraints=ones(2,1);
+   end
   end
   lastX=x; lastR=r;
  end

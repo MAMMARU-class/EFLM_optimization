@@ -1,5 +1,6 @@
 function target=start_jump_target(cfg,step)
-% Landing after step i becomes the fixed-length initial pose of step i+1.
+% Intermediate landing angle follows the schedule; reverse stage2 replaces
+% its length with the next optimized jump's derived initial length.
 validateattributes(step,{'numeric'},{'scalar','integer','>=',1,'<=',cfg.jumpCount});
 target=cfg.target;
 target.vx=cfg.target.vx*step/cfg.jumpCount;

@@ -66,6 +66,8 @@ if ~isreal(toe)||any(~isfinite(toe),'all'), error('EFLM:Geometry','Nonreal exact
 power=tau.*dq; energy=trapz(b.t,sum(abs(power),2)); cot=energy/(p.m*p.g*b.distance);
 if isfield(cfg,'objectiveKind') && strcmp(cfg.objectiveKind,'absolute_joint_work')
  objective=energy;
+elseif isfield(cfg,'objectiveKind') && strcmp(cfg.objectiveKind,'cot_initial_leg_length')
+ objective=cot; % Stage2 adds its dimensionless initial-leg-length penalty.
 else
  objective=stage1_target_cost(b.speed,cot,cfg);
 end

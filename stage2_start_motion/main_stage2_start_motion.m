@@ -1,10 +1,25 @@
 function [result,folder]=main_stage2_start_motion(overrides,root)
 validateattributes(overrides,{'struct'},{'scalar'});
 if isfield(overrides,'resumeFolder') && ~isempty(overrides.resumeFolder)
- assert(numel(fieldnames(overrides))==1,'Pass only resumeFolder when resuming.');
+ allowed={'resumeFolder','finishBroadEarly','broadStarts','localStarts'};
+ assert(all(ismember(fieldnames(overrides),allowed)),...
+  'Only resumeFolder, finishBroadEarly, broadStarts and localStarts are accepted when resuming.');
  folder=char(overrides.resumeFolder); s=load(fullfile(folder,'settings.mat'),'cfg','p'); cfg=s.cfg; p=s.p;
+ if isfield(overrides,'finishBroadEarly')
+  validateattributes(overrides.finishBroadEarly,{'logical','numeric'},{'scalar'});
+  cfg.finishBroadEarly=logical(overrides.finishBroadEarly);
+ end
+ if isfield(overrides,'broadStarts')
+  validateattributes(overrides.broadStarts,{'numeric'},{'scalar','integer','positive'});
+  cfg.requestedBroadStarts=overrides.broadStarts;
+ end
+ if isfield(overrides,'localStarts')
+  validateattributes(overrides.localStarts,{'numeric'},{'scalar','integer','positive'});
+  cfg.requestedLocalStarts=overrides.localStarts;
+ end
 else
  if isfield(overrides,'resumeFolder'), overrides=rmfield(overrides,'resumeFolder'); end
+ if isfield(overrides,'finishBroadEarly'), overrides=rmfield(overrides,'finishBroadEarly'); end
  [cfg,p]=start_motion_settings(overrides,root);
  folder=fullfile(root,'_logs','stage2_start_motion',char(datetime('now','Format','yyyyMMdd_HHmmss_SSS')));
  mkdir(folder); save(fullfile(folder,'settings.mat'),'cfg','p');

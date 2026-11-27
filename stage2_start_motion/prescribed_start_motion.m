@@ -10,6 +10,15 @@ area=ep.I(3:end-1)*zshape;
 if area<=0, error('EFLM:Shape','Zero vertical shape area.'); end
 Az=(p.m*(p.g*T+cfg.target.vz-initial.vz)/Ts-ep.I*base)/area;
 cz=base; cz(3:end-1)=Az*zshape;
+if isfield(cfg,'deriveInitialHeight') && cfg.deriveInitialHeight
+ % Exact weighted impulse: integral (T-t)*Fz(t) dt.
+ height=cfg.target.z-initial.vz*T-Ts*((T-Ts)*ep.I+Ts*ep.J)*cz/p.m+p.g*T^2/2;
+ angle=cfg.initialLegAngle;
+ if ~isfinite(height) || height<=0 || cos(angle)<=0
+  error('EFLM:InitialHeight','Derived initial height is not positive.');
+ end
+ initial.z=height; initial.x=-height*tan(angle);
+end
 u=(1-cos(linspace(0,pi,n)'))/2; t=Ts*u;
 op=bspline_operators(cfg.controlCount,u);
 vx=initial.vx+Ts*op.I*cx/p.m; x=initial.x+initial.vx*t+Ts^2*op.J*cx/p.m;
