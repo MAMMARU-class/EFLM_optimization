@@ -10,8 +10,8 @@ if ~isfield(overrides,'resumeFolder') || isempty(overrides.resumeFolder)
     defaults.duty=[0.4 0.6 0.55];
     defaults.jumpCount=2; % optimize broad+narrow for each jump in order
     defaults.controlCount=11; % total per axis (>=4); first two and last fixed
-    defaults.broadStarts=100000;
-    defaults.localStarts=10000;
+    defaults.broadStarts=40000;
+    defaults.localStarts=2000;
     defaults.nodes=1201; % broad-stage evaluation points
     defaults.narrowNodes=1201; % narrow-stage evaluation points
     defaults.save_interval=1000;
