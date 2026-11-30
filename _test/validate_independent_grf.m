@@ -42,9 +42,10 @@ addpath(genpath(fullfile(root,'common')),fullfile(root,'stage1_point_mass'));
   catch ME, if startsWith(ME.identifier,'EFLM:'), continue; else, rethrow(ME); end, end
   assert(numel(r.constraintEnvelope)==cfg.constraintChannelCount+cfg.shapeConstraintCount+4);
   assert(numel(r.constraints)==121*cfg.constraintChannelCount+cfg.shapeConstraintCount+4);
-  toeVector=r.pointsLocal(:,:,4)-r.pointsLocal(:,:,6);
+  [~,~,points]=eflm_geometry(r.angles(:,1),r.angles(:,2),r.s,p);
+  toeVector=points(:,:,4)-points(:,:,6);
   toeAngle=atan2(toeVector(:,2),toeVector(:,1));
-  assert(max(abs(r.constraintChannels(:,17)+toeAngle/pi))<1e-10);
+  assert(max(abs(r.constraintChannels(:,end-1)+toeAngle/pi))<1e-10);
   found=true; break;
  end
  assert(found,'No mechanically evaluable test case.');

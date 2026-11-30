@@ -3,6 +3,7 @@ function result=optimize_grf_two_stage(p,tab,cfg,folder,finishBroadEarly)
 if nargin<5, finishBroadEarly=false; end
 lo=cfg.lower; width=cfg.upper-lo; nv=numel(lo); timer=tic;
 cfg.broadNodes=cfg.nodes;
+cfg.flightEndpointsOnly=cfg.layoutVersion==4;
 lastX=[]; lastR=[]; stage=0; completed=0; feasible=0;
 batchCompleted=0; batchFeasible=0; lineLength=0;
 progressGuard=onCleanup(@finishProgress); %#ok<NASGU>
@@ -105,6 +106,10 @@ if ~incumbentDense.success
  error('EFLM:NoSolution','Dense evaluation failed: %s (%s)',...
   incumbentDense.errorMessage,incumbentDense.errorIdentifier);
 end
+if cfg.flightEndpointsOnly
+ incumbentDense.body=sample_grf_flight(incumbentDense.body,p);
+end
+cfg=rmfield(cfg,'flightEndpointsOnly');
 result=struct('parameters',p,'settings',cfg,'bestVariables',lo+incumbent.*width,...
  'final',incumbentDense,'elapsed',toc(timer));
 result.valid=result.final.maxViolation<=cfg.constraintTolerance && result.final.body.distance>0 && ...

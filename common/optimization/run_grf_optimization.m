@@ -41,11 +41,12 @@ else
 end
 fprintf('Run folder: %s\n',folder);
 if cfg.layoutVersion==4
+ cfg.constraintChannelCount=15; % Includes resumes with the older sampled cone channels.
  fprintf('Stage1 | independent stance time | %d controls | mu=%.3g\n',cfg.controlCount,p.frictionCoefficient);
 else
  fprintf('Resuming legacy stage1 with saved settings.\n');
 end
-tab=build_exact_geometry_cache(p); prepare_optimization_pool(cfg);
+tab=build_exact_geometry_cache(p,cfg.layoutVersion==4); prepare_optimization_pool(cfg);
 warningGuard=onCleanup(@()optimization_warning_mode('restore',cfg)); %#ok<NASGU>
 try
  optimization_warning_mode('disable',cfg);

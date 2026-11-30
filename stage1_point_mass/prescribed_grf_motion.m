@@ -17,11 +17,15 @@ vz=vz0+Az*Ts*op.I*cz/p.m-p.g*t;
 z=z0+vz0*t+Az*Ts^2*op.J*cz/p.m-p.g*t.^2/2;
 b=struct('t',t,'x',x,'z',z,'vx',vx,'vz',vz,'Fx',Fx,'Fz',Fz,...
  'dFx',op.D*cx/Ts,'dFz',Az*op.D*cz/Ts,'Ts',Ts,'Tf',Tf,'T',T,'r0',r0,'vz0',vz0);
-b.flightTime=linspace(0,Tf,max(3,ceil(n*Tf/Ts)))'; f=b.flightTime;
-b.flightX=x(end)+vx(end)*f; b.flightZ=z(end)+vz(end)*f-p.g*f.^2/2;
-b.flightVx=repmat(vx(end),size(f)); b.flightVz=vz(end)-p.g*f;
+b.flightTime=[0;Tf];
+b.flightX=[x(end);x(end)+vx(end)*Tf];
+b.flightZ=[z(end);z(end)+vz(end)*Tf-p.g*Tf^2/2];
+b.flightVx=[vx(end);vx(end)]; b.flightVz=[vz(end);vz(end)-p.g*Tf];
 b.distance=b.flightX(end)-x0; b.speed=b.distance/T;
 b.periodic=[b.flightZ(end)-z0,b.flightVx(end)-v,b.flightVz(end)-vz0];
+if ~isfield(cfg,'flightEndpointsOnly') || ~cfg.flightEndpointsOnly
+ b=sample_grf_flight(b,p);
+end
 capacity=p.frictionCoefficient*Az*cz;
 controlConstraints=[cx(2:end-1)-capacity(2:end-1);-cx(2:end-1)-capacity(2:end-1)]/(p.m*p.g);
 curveConstraints=zeros(0,1);

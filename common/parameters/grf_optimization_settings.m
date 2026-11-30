@@ -67,6 +67,6 @@ bound=p.frictionCoefficient*p.m*p.g./(cfg.lower(5)*w);
 cfg.lower=[cfg.lower,-bound,zeros(1,n)];
 cfg.upper=[cfg.upper,bound,ones(1,n)];
 cfg.initial=[cfg.initial,zeros(1,n),ones(1,n)/n];
-cfg.constraintChannelCount=18;
+cfg.constraintChannelCount=15;
 cfg.shapeConstraintCount=2*n;
 end
