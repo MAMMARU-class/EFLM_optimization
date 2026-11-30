@@ -64,7 +64,13 @@ end
 fprintf(fid, 'Narrow starts: %d\n', cfg.localStarts);
 fprintf(fid, 'Narrow radius: %.6g of each scaled broad interval\n', cfg.localRadius);
 fprintf(fid, 'Local solver : %s/fmincon\n', cfg.algorithm);
-if isfield(cfg,'targetSpeed') && isfield(cfg,'targetCoT')
+if isfield(cfg,'objectiveKind') && strcmp(cfg.objectiveKind,'speed_target_min_cot')
+ fprintf(fid, 'Objective    : minimize w1*(meanSpeed-targetSpeed)^2 + w2*CoT\n');
+ fprintf(fid, 'Target speed : %.12g m/s\n',cfg.targetSpeed);
+elseif isfield(cfg,'objectiveKind') && strcmp(cfg.objectiveKind,'speed_cot_tradeoff')
+ fprintf(fid, 'Objective    : minimize -w1*meanSpeed/speedRef + w2*CoT/cotRef\n');
+ fprintf(fid, 'References   : speed=%.12g m/s, CoT=%.12g\n',cfg.targetSpeed,cfg.targetCoT);
+elseif isfield(cfg,'targetSpeed') && isfield(cfg,'targetCoT')
  fprintf(fid, 'Objective    : minimize w1*((meanSpeed-targetSpeed)/targetSpeed)^2 + w2*((CoT-targetCoT)/targetCoT)^2\n');
  fprintf(fid, 'Targets      : speed=%.12g m/s, CoT=%.12g\n',cfg.targetSpeed,cfg.targetCoT);
 else

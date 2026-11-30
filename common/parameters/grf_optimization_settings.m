@@ -15,7 +15,7 @@ cfg.objectiveKind='speed_cot_targets';
 cfg.model='stage1_point_mass';
 if strcmp(kind,'bspline')
  cfg.model='stage1_bspline';
- cfg.objectiveKind='maximize_speed';
+ cfg.objectiveKind='speed_cot_tradeoff';
 end
 cfg.method=['independent_stance_time_' kind];
 basic={'vx0','thetaL','r0','stanceTime','duty'};
@@ -39,7 +39,7 @@ if ~(ischar(cfg.objectiveKind) || (isstring(cfg.objectiveKind) && isscalar(cfg.o
  error('EFLM:ObjectiveKind','objectiveKind must be a scalar string or character vector.');
 end
 cfg.objectiveKind=char(cfg.objectiveKind);
-if ~ismember(cfg.objectiveKind,{'speed_cot_targets','maximize_speed'})
+if ~ismember(cfg.objectiveKind,{'speed_cot_targets','speed_cot_tradeoff','speed_target_min_cot','maximize_speed'})
  error('EFLM:ObjectiveKind','Unknown objectiveKind: %s',cfg.objectiveKind);
 end
 for name={'controlCount','broadStarts','localStarts','save_interval','nodes','narrowNodes','finalNodes','parallelWorkers'}

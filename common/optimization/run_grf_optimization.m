@@ -87,6 +87,20 @@ fprintf(fid,'Broad: %d/%d starts at %d nodes; narrow: %d at %d nodes; checkpoint
 fprintf(fid,'Status: %s\nCost: %.12g\nSpeed: %.12g\nCoT: %.12g\nMax violation: %.12g\n',...
  result.status,result.final.objective,result.final.body.speed,result.final.cot,result.final.maxViolation);
 fprintf(fid,'Broad seconds: %.9g\nNarrow seconds: %.9g\n',result.stageStats.global.elapsed,result.stageStats.local.elapsed);
+if cfg.layoutVersion==4
+ a=result.bestVariables;
+ ix=cfg.index;
+ fprintf(fid,'\nSelected parameters\n');
+ fprintf(fid,'T_st [s]: %.15g\nDuty [-]: %.15g\nv_x(0) [m/s]: %.15g\ntheta_L [rad]: %.15g\nr(0) [m]: %.15g\n',...
+  a(ix.stanceTime),a(5),a(1),a(2),a(ix.r0));
+ for axis={'x','z'}
+  label=axis{1}; c=g.(['c' label]); amplitude=g.(['A' label]);
+  fprintf(fid,'\n%s GRF control points (index, coefficient, force [N])\n',upper(label));
+  for j=1:numel(c)
+   fprintf(fid,'%d, %.15g, %.15g\n',j-1,c(j),amplitude*c(j));
+  end
+ end
+end
 fclose(fid);
 if cfg.video
  render_eflm_video(result,folder);

@@ -35,9 +35,13 @@ if nargin<1
     %     J = w1*((meanSpeed-targetSpeed)/targetSpeed)^2 ...
     %       + w2*((CoT-targetCoT)/targetCoT)^2.
     %     Minimizing J approaches both targets with their relative weights.
-    overrides.objectiveKind = 'maximize_speed';
-    overrides.targetSpeed = 4;               % cycle-average speed [m/s]
-    overrides.targetCoT = 0.3;
+    %   'speed_cot_tradeoff': J = -w1*meanSpeed/speedRef + w2*CoT/cotRef.
+    %     Larger speed and smaller CoT reduce J; reference values only set scale.
+    %   'speed_target_min_cot': J = w1*(meanSpeed-targetSpeed)^2 + w2*CoT.
+    %     Approaches targetSpeed while minimizing CoT; it does not enforce a speed floor.
+    overrides.objectiveKind = 'speed_cot_tradeoff';
+    overrides.targetSpeed = 4;               % speed normalization reference [m/s]
+    overrides.targetCoT = 0.3;               % CoT normalization reference
     overrides.w1 = 5;
     overrides.w2 = 1;
     overrides.video = true;

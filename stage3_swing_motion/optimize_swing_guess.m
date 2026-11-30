@@ -13,7 +13,52 @@ Y0=(B*Z)\(reference-B*C0);
 options=optimoptions('fmincon','Display','off','Algorithm','sqp',...
  'MaxIterations',cfg.maxIterations,'MaxFunctionEvaluations',cfg.maxEvaluations,...
  'ConstraintTolerance',cfg.constraintTolerance);
-[y,~,flag,info]=fmincon(@objective,Y0(:),[],[],[],[],[],[],@constraints,options);
+rng(cfg.seed);
+best=Y0(:); bestViolation=Inf; bestCost=Inf; flag=0; info=struct;
+for phase=1:2
+ if phase==1, count=cfg.broadStarts; nodes=cfg.nodes;
+ else, count=cfg.localStarts; nodes=cfg.narrowNodes; end
+ u=linspace(0,1,nodes)'; [B,D,A]=basis(n,u);
+ center=best;
+ tGrid=u*Tf;
+ springGrid=from.s(end)+(to.s(1)-from.s(end))*(10*u.^3-15*u.^4+6*u.^5);
+ low=Inf(size(u)); high=-Inf(size(u));
+ for knee=linspace(p.jointLower(2),p.jointUpper(2),101)
+  geo=exact_polar_geometry(knee+zeros(size(u)),springGrid,p);
+  low=min(low,geo.R); high=max(high,geo.R);
+ end
+ height=from.body.z(end)+from.body.vz(end)*tGrid-p.g*tGrid.^2/2;
+ feasibleCount=0; lineLength=0;
+ if phase==1, label='broad'; else, label='narrow'; end
+ showProgress(0);
+ completedCount=0;
+ queue=parallel.pool.DataQueue; afterEach(queue,@receiveProgress);
+ starts=repmat(center,1,count);
+ if phase==1, starts(:,2:end)=randn(numel(center),count-1);
+ else, starts(:,2:end)=center+randn(numel(center),count-1)*cfg.localRadius; end
+ records=cell(count,1);
+ workers=0; if cfg.useParallel, workers=cfg.parallelWorkers; end
+ solveOne=@solveStart;
+ parfor (trial=1:count,workers)
+  records{trial}=solveOne(starts(:,trial));
+  send(queue,records{trial}.feasible);
+ end
+ for trial=1:count
+  record=records{trial};
+  if isempty(record.y), continue; end
+  y=record.y; cost=record.cost; violation=record.violation;
+  exitflag=record.flag; solver=record.solver;
+  if (violation<=cfg.constraintTolerance && bestViolation>cfg.constraintTolerance) || ...
+    (violation<=cfg.constraintTolerance && cost<bestCost) || ...
+    (bestViolation>cfg.constraintTolerance && violation<bestViolation)
+   best=y; bestCost=cost; bestViolation=violation; flag=exitflag; info=solver;
+  end
+ end
+ feasibleCount=sum(cellfun(@(r)r.feasible,records)); showProgress(count);
+ fprintf('\n');
+ bestViolation=Inf; bestCost=Inf;
+end
+y=best;
 C=C0+Z*reshape(y,[],2);
 u=linspace(0,1,cfg.finalNodes)'; [B,D,A]=basis(n,u);
 out=evaluate(C); out.controls=C; out.exitflag=flag; out.solver=info;
@@ -24,11 +69,43 @@ out.touchdownVelocityBefore=out.footVelocity(end,:);
 out.touchdownVelocityAfter=[0 0];
 out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive spring displacement';
 
+ function record=solveStart(candidate)
+  record=struct('y',[],'cost',Inf,'violation',Inf,'flag',0,'solver',struct,'feasible',false);
+  seed=candidate;
+  [candidate,~,projectionFlag]=fmincon(@(v)sum((v-seed).^2),candidate,[],[],[],[],[],[],@startConstraints,options);
+  [cs,~]=startConstraints(candidate);
+  if projectionFlag<=0 || max([0;cs])>cfg.constraintTolerance, return; end
+  [solution,costValue,exitValue,solverInfo]=fmincon(@objective,candidate,[],[],[],[],[],[],@constraints,options);
+  [residual,~]=constraints(solution); violationValue=max([0;residual]);
+  record=struct('y',solution,'cost',costValue,'violation',violationValue,'flag',exitValue,...
+   'solver',solverInfo,'feasible',isfinite(costValue)&&violationValue<=cfg.constraintTolerance);
+ end
+ function receiveProgress(value)
+  completedCount=completedCount+1; feasibleCount=feasibleCount+value;
+  if mod(completedCount,max(1,ceil(count/100)))==0, showProgress(completedCount); end
+ end
+ function showProgress(completed)
+  filled=floor(20*completed/count);
+  line=sprintf('%s progress [%s%s] %3.0f%% | feasible %.1f%% (%d/%d)',...
+   label,repmat('=',1,filled),repmat(' ',1,20-filled),...
+   100*completed/count,100*feasibleCount/max(1,completed),feasibleCount,completed);
+  padding=max(0,lineLength-numel(line));
+  fprintf('%s%s%s%s',repmat(char(8),1,lineLength),line,...
+   repmat(' ',1,padding),repmat(char(8),1,padding));
+  lineLength=numel(line);
+ end
+
  function f=objective(y)
   r=evaluate(C0+Z*reshape(y,[],2)); f=r.cost;
  end
  function [c,e]=constraints(y)
   r=evaluate(C0+Z*reshape(y,[],2)); c=r.constraints; e=[];
+ end
+ function [c,e]=startConstraints(y)
+  v=B*(C0+Z*reshape(y,[],2));
+  c=[(low-v(:,1))/p.lengthScale;(v(:,1)-high)/p.lengthScale;...
+   (cfg.minimumHeight-height+v(:,1).*cos(v(:,2)))/p.lengthScale;...
+   abs(v(:,2))-pi/2]; e=[];
  end
  function r=evaluate(C)
   t=u*Tf; v=B*C; vd=D*C/Tf; va=A*C/Tf^2;
@@ -57,7 +134,7 @@ out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive
   c=[reshape(q-p.jointUpper,[],1);reshape(p.jointLower-q,[],1);...
    reshape(abs(qd)/(p.rpmLimit*2*pi/60)-1,[],1);...
    (cfg.minimumHeight-hip(:,2)-rel(:,2))/L; -l/L;...
-   (abs(geo.R-l)-1e-8)/L; abs(th)/pi-1];
+   (abs(geo.R-l)-1e-8)/L; abs(th)/(pi/2)-1];
   r=struct('t',t,'l',l,'theta',th,'q',q,'qd',qd,'qdd',qdd,'tau',tau,...
    'foot',hip+rel,'footVelocity',hipv+relv,'springDisplacement',spring,...
    'costTerms',trapz(t,terms)/timeRef,'cost',trapz(t,terms*cfg.weights')/timeRef,'constraints',c);

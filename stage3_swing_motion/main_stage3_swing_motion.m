@@ -1,5 +1,7 @@
 function [result,folder]=main_stage3_swing_motion(overrides,root)
-cfg=struct('sourceFolder','','controlCount',12,'nodes',401,'finalNodes',1201,...
+cfg=struct('sourceFolder','','controlCount',12,'nodes',121,'narrowNodes',1201,'finalNodes',1201,...
+ 'broadStarts',5000,'localStarts',1000,'localRadius',.15,'seed',20261127,...
+ 'useParallel',true,'parallelWorkers',20,...
  'footMass',1,'weights',[1 1 1],'minimumHeight',0,'maxIterations',300,...
  'maxEvaluations',20000,'constraintTolerance',1e-5);
 for f=fieldnames(overrides)'
@@ -15,6 +17,7 @@ assert(sequence.valid,'Stage2 sequence must be feasible and complete.');
 t=load(fullfile(sequence.settings.targetFolder,'result.mat'),'result'); gait=t.result;
 assert(gait.valid,'Target periodic gait must be feasible.');
 jumps=sequence.jumps; p=gait.parameters;
+prepare_optimization_pool(cfg);
 folder=fullfile(root,'_logs','stage3_swing_motion',char(datetime('now','Format','yyyyMMdd_HHmmss_SSS')));
 mkdir(folder); save(fullfile(folder,'settings.mat'),'cfg','p');
 result=struct('settings',cfg,'parameters',p,'sourceFolder',cfg.sourceFolder,'swings',{{}},'valid',true);
@@ -26,12 +29,10 @@ for i=1:numel(motions)
  fprintf('Swing %d/%d: optimizing %d controls per coordinate\n',i,numel(motions),cfg.controlCount);
  one=optimize_swing_guess(current.final,next.final,p,cfg);
  result.swings{i}=one; result.valid=result.valid && one.valid;
- save(fullfile(folder,sprintf('swing_%03d.mat',i)),'one');
- T=table(one.t,one.l,one.theta,one.foot(:,1),one.foot(:,2),one.q(:,1),one.q(:,2),...
-  one.qd(:,1),one.qd(:,2),one.tau(:,1),one.tau(:,2),...
-  'VariableNames',{'time','length','angle','footX','footZ','hip','knee','hipVelocity','kneeVelocity','hipTorque','kneeTorque'});
- writetable(T,fullfile(folder,sprintf('swing_%03d.csv',i)));
  save(fullfile(folder,'result.mat'),'result');
+ label=sprintf('Start jump %d',i);
+ if i>numel(jumps), label='Periodic gait'; end
+ save_swing_outputs(one,current,next,p,fullfile(folder,sprintf('jump_%03d',i)),label);
  fprintf('  max violation %.4g; valid %d\n',one.maxViolation,one.valid);
 end
 end

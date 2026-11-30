@@ -176,6 +176,9 @@ try
    step,jumps{step}.settings.target.vx,target.vz,jumps{step}.final.energy);
  end
  fclose(fid);
+ if cfg.video
+  render_start_jump_sequence(result,folder);
+ end
 catch ME
  fid=fopen(fullfile(folder,'error.txt'),'w'); fprintf(fid,'%s\n',getReport(ME,'extended')); fclose(fid);
  fprintf('Stage2 stopped: %s\nResume using the parent folder: %s\n',ME.message,folder);
