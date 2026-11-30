@@ -42,8 +42,8 @@ try
    cfg.stanceTime(2)/cfg.duty(1),cfg.minimumNecessaryTime);
  end
  prepare_optimization_pool(cfg);
- guard=onCleanup(@()bspline_warning_mode('restore',cfg)); %#ok<NASGU>
- bspline_warning_mode('disable',cfg);
+ guard=onCleanup(@()optimization_warning_mode('restore',cfg)); %#ok<NASGU>
+ optimization_warning_mode('disable',cfg);
  result=optimize_start_motion(p,tab,cfg,folder);
  save(fullfile(folder,'result.mat'),'result','-v7');
  export=result; export.final.body=rmfield(export.final.body,{'horizontalGRF','verticalGRF'});
@@ -51,7 +51,7 @@ try
  for axis={'x','z'}
   c=result.final.body.grf.(['c' axis{1}]);
   writetable(table((0:numel(c)-1)',c,'VariableNames',{'controlIndex','forceN'}),...
-   fullfile(folder,['bspline_' axis{1} '_controls.csv']));
+   fullfile(folder,['grf_' axis{1} '_controls.csv']));
  end
  fid=fopen(fullfile(folder,'report.txt'),'w'); clean=onCleanup(@()fclose(fid)); %#ok<NASGU>
  fprintf(fid,'One-step B-spline start motion\nTarget: %s\nStatus: %s\nWork: %.12g J\nMax violation: %.12g\n',...

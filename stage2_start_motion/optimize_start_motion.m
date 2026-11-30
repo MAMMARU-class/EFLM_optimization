@@ -84,7 +84,7 @@ for stage=1:2
       a=lo+points(j,:).*span;
       seedCfg=cfg; seedCfg.deriveInitialHeight=false; % Seed force generation does not require a feasible height.
       b=prescribed_start_motion(a,p,3,seedCfg);
-      ep=bspline_operators(cfg.controlCount,1);
+      ep=spline_operators(cfg.controlCount,1);
       cap=max(0,p.frictionCoefficient*b.grf.cz(3:end-1))';
       shape=rand(stream,1,numel(cap)).*cap;
       area=ep.I(3:end-1)*shape';

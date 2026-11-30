@@ -85,9 +85,9 @@ save(fullfile(folder,'settings.mat'),'p','cfg','gitInfo');
 else
  execution.gitCommit='';
 end
-warningGuard=onCleanup(@()bspline_warning_mode('restore',cfg)); %#ok<NASGU>
+warningGuard=onCleanup(@()optimization_warning_mode('restore',cfg)); %#ok<NASGU>
 try
- bspline_warning_mode('disable',cfg);
+ optimization_warning_mode('disable',cfg);
  tab=feval(cfg.cacheFunction,p);
  fprintf('R2026b | %s | mass %.9f kg | %d + %d MultiStart runs\n',model,p.m,cfg.starts,cfg.localStarts);
  if isfield(cfg,'layoutVersion') && cfg.layoutVersion==2

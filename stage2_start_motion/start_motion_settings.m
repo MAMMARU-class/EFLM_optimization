@@ -1,5 +1,5 @@
 function [cfg,p]=start_motion_settings(overrides,root)
-[cfg,p]=grf_optimization_settings('bspline',struct);
+[cfg,p]=grf_optimization_settings(struct);
 cfg.targetFolder=fullfile(root,'_logs','stage1_bspline','20261121_192626_715');
 cfg.initialLegLength=.27; cfg.velocityScale=1;
 cfg.deriveInitialHeight=true; cfg.r_ref=.27;
@@ -53,7 +53,7 @@ cfg.stanceTime=[min(previewRanges(:,1)),max(previewRanges(:,2)),...
  previewRanges(end,3)];
 nv=cfg.controlCount-3;
 cfg.index=struct('fx',3:2+nv,'fz',3+nv:2+2*nv);
-op=bspline_operators(cfg.controlCount,1);
+op=spline_operators(cfg.controlCount,1);
 maxT=cfg.stanceTime(2)/cfg.duty(1);
 bound=p.frictionCoefficient*p.m*(p.g*maxT+abs(cfg.target.vz))/...
  (cfg.stanceTime(1)*min(op.I(3:end-1)));

@@ -1,4 +1,4 @@
-function bspline_worker_warning(action)
+function optimization_worker_warning(action)
 % Runs separately on every process worker; retains its original warning state.
 persistent previousState
 switch action

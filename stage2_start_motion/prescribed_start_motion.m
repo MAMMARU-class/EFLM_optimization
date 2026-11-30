@@ -1,7 +1,7 @@
 function b=prescribed_start_motion(a,p,n,cfg)
 Ts=a(1); D=a(2); T=Ts/D; Tf=T-Ts;
 cx=[0;0;a(cfg.index.fx)';0]; zshape=a(cfg.index.fz)';
-ep=bspline_operators(cfg.controlCount,1); mg=p.m*p.g;
+ep=spline_operators(cfg.controlCount,1); mg=p.m*p.g;
 initial=struct('x',0,'z',cfg.initialLegLength,'vx',0,'vz',0,'forceZ',mg);
 if isfield(cfg,'initialState'), initial=cfg.initialState; end
 % The first two controls give static force and zero force derivative at t=0.
@@ -20,7 +20,7 @@ if isfield(cfg,'deriveInitialHeight') && cfg.deriveInitialHeight
  initial.z=height; initial.x=-height*tan(angle);
 end
 u=(1-cos(linspace(0,pi,n)'))/2; t=Ts*u;
-op=bspline_operators(cfg.controlCount,u);
+op=spline_operators(cfg.controlCount,u);
 vx=initial.vx+Ts*op.I*cx/p.m; x=initial.x+initial.vx*t+Ts^2*op.J*cx/p.m;
 vz=initial.vz+Ts*op.I*cz/p.m-p.g*t;
 z=initial.z+initial.vz*t+Ts^2*op.J*cz/p.m-p.g*t.^2/2;

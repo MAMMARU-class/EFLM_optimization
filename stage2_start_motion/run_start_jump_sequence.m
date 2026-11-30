@@ -36,8 +36,8 @@ try
   save(fullfile(folder,'initial_static.mat'),'initialStatic');
  end
  prepare_optimization_pool(cfg);
- warningGuard=onCleanup(@()bspline_warning_mode('restore',cfg)); %#ok<NASGU>
- bspline_warning_mode('disable',cfg);
+ warningGuard=onCleanup(@()optimization_warning_mode('restore',cfg)); %#ok<NASGU>
+ optimization_warning_mode('disable',cfg);
  for step=order
   if backward
    initial.vx=target.vx*(step-1)/cfg.jumpCount;
@@ -121,7 +121,7 @@ try
    for axis={'x','z'}
     c=one.final.body.grf.(['c' axis{1}]);
     writetable(table((0:numel(c)-1)',c,'VariableNames',{'controlIndex','forceN'}),...
-     fullfile(stepFolder,['bspline_' axis{1} '_controls.csv']));
+     fullfile(stepFolder,['grf_' axis{1} '_controls.csv']));
    end
    fid=fopen(fullfile(stepFolder,'report.txt'),'w');
    fprintf(fid,'Jump %d/%d\nStatus: %s\nTarget vx: %.12g\nTarget vz: %.12g\nWork: %.12g J\nMax violation: %.12g\n',...
@@ -169,7 +169,7 @@ try
   'totalWork',sum(cellfun(@(r)r.final.energy,jumps)));
  atomic(fullfile(folder,'result.mat'),struct('result',result));
  fid=fopen(fullfile(folder,'report.txt'),'w');
- fprintf(fid,'Sequential B-spline start motion\nJumps: %d\nStatus: %s\nTotal time: %.12g s\nTotal work: %.12g J\n',...
+ fprintf(fid,'Sequential start motion\nJumps: %d\nStatus: %s\nTotal time: %.12g s\nTotal work: %.12g J\n',...
   cfg.jumpCount,result.status,result.totalTime,result.totalWork);
  for step=1:cfg.jumpCount
   fprintf(fid,'Jump %d: target vx %.12g, target vz %.12g, work %.12g J\n',...

@@ -3,7 +3,7 @@ function points=grf_start_points(stream,count,cfg,problem,isBroad,isFirst)
 % a direct optimization variable; this projection is only start generation.
 p=robot_parameters(); lo=cfg.lower; width=cfg.upper-lo;
 lb=lo+problem.lb.*width; ub=lo+problem.ub.*width;
-op=grf_operators(cfg.curveType,cfg.controlCount,1); w=op.I(2:end-1);
+op=spline_operators(cfg.controlCount,1); w=op.I(2:end-1);
 points=zeros(count,numel(lo)); seed=lo+problem.x0.*width;
 for row=1:count
  accepted=false;

@@ -1,4 +1,4 @@
-function points=bspline_start_chunk(folder,label,chunk,total,cfg,problem)
+function points=grf_start_chunk(folder,label,chunk,total,cfg,problem)
 % Keep all large start-point data outside optimizer callback workspaces.
 first=(chunk-1)*cfg.save_interval+1;
 last=min(total,first+cfg.save_interval-1); count=last-first+1;
@@ -37,7 +37,7 @@ else
  elseif strcmp(label,'broad')
   lo=cfg.lower; width=cfg.upper-lo;
   physical=lo+rand(stream,count,nv).*width;
-  op=bspline_operators(cfg.bsplineXN,1); w=op.I(2:end-1);
+  op=spline_operators(cfg.bsplineXN,1); w=op.I(2:end-1);
   c=physical(:,cfg.index.fx); c=c-(c*w')/(w*w')*w;
   c=c./max(1,max(abs(c),[],2)/cfg.bsplineForceBound);
   physical(:,cfg.index.fx)=c;

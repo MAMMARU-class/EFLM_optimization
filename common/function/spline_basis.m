@@ -1,4 +1,4 @@
-function B=bspline_basis(u,knots,degree)
+function B=spline_basis(u,knots,degree)
 % Cox-de Boor basis; clamped right endpoint evaluated by its left limit.
 u=u(:); right=u==knots(end); u(right)=knots(end)-eps(knots(end));
 B=double(u>=knots(1:end-1) & u<knots(2:end));

@@ -1,4 +1,4 @@
-function result=optimize_bspline_two_stage(p,tab,cfg,folder,finishBroadEarly)
+function result=optimize_grf_two_stage(p,tab,cfg,folder,finishBroadEarly)
 % Broad/narrow MultiStart in resumable chunks; dense polish remains unchanged.
 if nargin<5, finishBroadEarly=false; end
 lo=cfg.lower; width=cfg.upper-lo; nv=numel(lo); timer=tic;
@@ -12,9 +12,9 @@ else
  queue=[];
 end
 if cfg.layoutVersion==4
- op=grf_operators(cfg.curveType,cfg.controlCount,1); forceScale=p.m*p.g;
+ op=spline_operators(cfg.controlCount,1); forceScale=p.m*p.g;
 else
- op=bspline_operators(cfg.bsplineXN,1); forceScale=cfg.bsplineForceBound;
+ op=spline_operators(cfg.bsplineXN,1); forceScale=cfg.bsplineForceBound;
 end
 A=zeros(2,nv); A(1,cfg.index.fx)=op.I(2:end-1)/forceScale;
 A(2,cfg.index.fz)=1; Aeq=A.*width; beq=[0;1]-A*lo';
@@ -139,7 +139,7 @@ result.broadCompletedStarts=broadLimit;
     end
    else
     chunkClock=tic; batchCompleted=0; batchFeasible=0;
-    points=bspline_start_chunk(checkpoints,label,chunk,total,cfg,baseProblem);
+    points=grf_start_chunk(checkpoints,label,chunk,total,cfg,baseProblem);
     baseProblem.x0=points(1,:);
     [x,~,~,out,ss]=run(ms,baseProblem,CustomStartPointSet(points));
     if cfg.useParallel, drawnow; end % Deliver completed worker messages before saving.

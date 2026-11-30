@@ -3,13 +3,13 @@ function b=prescribed_grf_motion(a,p,n,cfg)
 ix=cfg.index; v=a(1); angle=a(2); r0=a(3); Ts=a(4); D=a(5);
 Tf=Ts*(1/D-1); T=Ts/D;
 cx=[0;a(ix.fx)';0]; cz=[0;a(ix.fz)';0];
-endpoint=grf_operators(cfg.curveType,cfg.controlCount,1);
+endpoint=spline_operators(cfg.controlCount,1);
 Sz=endpoint.I*cz;
 if Sz<=0, error('EFLM:VerticalImpulse','Zero vertical shape area.'); end
 Az=p.m*p.g/(D*Sz);
 vz0=p.g*(Ts*((endpoint.I-endpoint.J)*cz)/Sz-T/2);
 u=(1-cos(linspace(0,pi,n)'))/2; t=Ts*u;
-op=grf_operators(cfg.curveType,cfg.controlCount,u);
+op=spline_operators(cfg.controlCount,u);
 x0=-r0*sin(angle); z0=r0*cos(angle);
 Fx=op.B*cx; Fz=Az*op.B*cz;
 vx=v+Ts*op.I*cx/p.m; x=x0+v*t+Ts^2*op.J*cx/p.m;
@@ -25,10 +25,6 @@ b.periodic=[b.flightZ(end)-z0,b.flightVx(end)-v,b.flightVz(end)-vz0];
 capacity=p.frictionCoefficient*Az*cz;
 controlConstraints=[cx(2:end-1)-capacity(2:end-1);-cx(2:end-1)-capacity(2:end-1)]/(p.m*p.g);
 curveConstraints=zeros(0,1);
-if strcmp(cfg.curveType,'hermite')
- curveConstraints=-[hermite_segment_minima(op,Az*cz);...
-  hermite_segment_minima(op,capacity-cx);hermite_segment_minima(op,capacity+cx)]/(p.m*p.g);
-end
 b.horizontalGRF=struct('shapeConstraints',controlConstraints,'normalizedImpulse',endpoint.I*cx/(p.m*p.g));
 b.verticalGRF=struct('shapeConstraints',curveConstraints,'normalizationResidual',sum(cz)-1);
 b.grf=struct('cx',cx,'cz',cz,'Ax',1,'Az',Az,'kind',cfg.curveType);

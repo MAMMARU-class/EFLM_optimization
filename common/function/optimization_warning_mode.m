@@ -1,4 +1,4 @@
-function bspline_warning_mode(action,cfg)
+function optimization_warning_mode(action,cfg)
 % Temporarily silence MATLAB warnings on the client and process workers.
 persistent previousState
 switch action
@@ -14,7 +14,7 @@ if cfg.useParallel
  pool=gcp('nocreate');
  if ~isempty(pool)
   try
-   tasks=parfevalOnAll(pool,@bspline_worker_warning,0,action); wait(tasks);
+   tasks=parfevalOnAll(pool,@optimization_worker_warning,0,action); wait(tasks);
    if strcmp(action,'disable')
     for i=1:numel(tasks)
      if ~isempty(tasks(i).Error), throw(tasks(i).Error); end

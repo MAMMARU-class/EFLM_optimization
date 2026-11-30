@@ -153,7 +153,7 @@ end
 
 function [B,D,A]=basis(n,u)
 k=[zeros(1,4),(1:n-4)/(n-3),ones(1,4)];
-B=bspline_basis(u,k,3); Q=bspline_basis(u,k,2); R=bspline_basis(u,k,1);
+B=spline_basis(u,k,3); Q=spline_basis(u,k,2); R=spline_basis(u,k,1);
 dQ=zeros(numel(u),n+1);
 for i=1:n+1
  a=k(i+2)-k(i); b=k(i+3)-k(i+1);

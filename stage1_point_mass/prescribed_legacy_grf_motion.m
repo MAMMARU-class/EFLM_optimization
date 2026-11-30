@@ -1,13 +1,13 @@
-function b=prescribed_bspline_motion(a,p,n,cfg)
+function b=prescribed_legacy_grf_motion(a,p,n,cfg)
 ix=cfg.index; v=a(1); r0=a(3); angle=a(2); alpha=a(4); D=a(5);
 cx=[0;a(ix.fx)';0]; cz=[0;a(ix.fz)';0];
-endX=bspline_operators(cfg.bsplineXN,1); endZ=bspline_operators(cfg.bsplineZN,1);
+endX=spline_operators(cfg.bsplineXN,1); endZ=spline_operators(cfg.bsplineZN,1);
 Q=endX.J*cx/p.m; L=2*abs(r0*sin(angle)); disc=v*v+4*Q*L;
 if disc<=0, error('EFLM:StanceTime','No positive increasing-displacement base-time root.'); end
 TsBase=2*L/(v+sqrt(disc)); Ts=alpha*TsBase; Tf=Ts*(1/D-1); T=Ts+Tf;
 if Ts<=0 || Tf<=0, error('EFLM:StanceTime','Nonpositive duration.'); end
 u=(1-cos(linspace(0,pi,n)'))/2; t=Ts*u;
-hx=bspline_operators(cfg.bsplineXN,u); hz=bspline_operators(cfg.bsplineZN,u);
+hx=spline_operators(cfg.bsplineXN,u); hz=spline_operators(cfg.bsplineZN,u);
 Sz=endZ.I*cz;
 if Sz<=0, error('EFLM:VerticalImpulse','Zero vertical shape area.'); end
 Az=p.m*p.g*T/(Ts*Sz); Cz=(endZ.I-endZ.J)*cz;
