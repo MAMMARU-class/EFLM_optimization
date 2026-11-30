@@ -63,6 +63,12 @@ J=zeros(2,2,n); J(1,2,:)=ref.Rk; J(2,1,:)=1; J(2,2,:)=ref.Bk;
 [toe,qa,points]=eflm_geometry(h,k,s,p);
 if ~isreal(toe)||any(~isfinite(toe),'all'), error('EFLM:Geometry','Nonreal exact geometry'); end
 [lo,hi,rpm]=motor_envelope(dq,p);
+springLower=zeros(size(s));
+if isfield(cfg,'minimumInteriorSpringDisplacement') && ~isfield(cfg,'motionFunction')
+ stanceFraction=b.t/b.Ts;
+ interior=stanceFraction>=.05 & stanceFraction<=.95;
+ springLower(interior)=cfg.minimumInteriorSpringDisplacement;
+end
 power=tau.*dq; energy=trapz(b.t,sum(abs(power),2)); cot=energy/(p.m*p.g*b.distance);
 if isfield(cfg,'objectiveKind') && strcmp(cfg.objectiveKind,'absolute_joint_work')
  objective=energy;
@@ -73,7 +79,7 @@ else
 end
 channels=[(tau-hi)/p.tauMax,(lo-tau)/p.tauMax,...
  [h,k]-p.jointUpper,p.jointLower-[h,k],...
- (s-p.smax)/p.smax,-s/p.smax,(abs(rpm)-p.rpmLimit)/p.rpmLimit,-b.z/p.lengthScale,...
+ (s-p.smax)/p.smax,(springLower-s)/p.smax,(abs(rpm)-p.rpmLimit)/p.rpmLimit,-b.z/p.lengthScale,...
  (b.Fx-p.frictionCoefficient*b.Fz)/(p.m*p.g),...
  (-b.Fx-p.frictionCoefficient*b.Fz)/(p.m*p.g),-b.Fz/(p.m*p.g)];
 if isfield(cfg,'layoutVersion') && cfg.layoutVersion==4

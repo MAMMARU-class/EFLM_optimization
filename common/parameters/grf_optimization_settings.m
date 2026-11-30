@@ -9,6 +9,7 @@ cfg.lower=[1 deg2rad(40) .26 .05 .3];
 cfg.upper=[3.5 deg2rad(65) .33 .25 .6];
 cfg.initial=[1 deg2rad(50) .30 .15 .5];
 cfg.minGaitDuration=.25; cfg.broadStarts=500000; cfg.localStarts=10000;
+cfg.minimumInteriorSpringDisplacement=1e-4; % m, from 5% to 95% of stance
 cfg.save_interval=2000; cfg.narrowNodes=1201; cfg.parallelWorkers=20;
 cfg.w1=5; cfg.w2=1; cfg.targetSpeed=4; cfg.targetCoT=.3;
 cfg.objectiveKind='speed_cot_tradeoff';
@@ -43,6 +44,7 @@ for name={'controlCount','broadStarts','localStarts','save_interval','nodes','na
 end
 assert(cfg.controlCount>=4 && min([cfg.nodes cfg.narrowNodes cfg.finalNodes])>=3,'Invalid discretization.');
 validateattributes(cfg.minGaitDuration,{'numeric'},{'scalar','finite','positive'});
+validateattributes(cfg.minimumInteriorSpringDisplacement,{'numeric'},{'scalar','real','finite','>=',0,'<=',p.smax});
 if any(cfg.lower>=cfg.upper) || any(cfg.initial<cfg.lower | cfg.initial>cfg.upper) || ...
  cfg.lower(1)<=0 || cfg.lower(3)<=0 || cfg.lower(4)<=0 || cfg.lower(5)<=0 || cfg.upper(5)>=1 || ...
  cfg.upper(4)/cfg.lower(5)<cfg.minGaitDuration
