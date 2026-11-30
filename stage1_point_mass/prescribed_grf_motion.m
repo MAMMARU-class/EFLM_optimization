@@ -1,5 +1,6 @@
-function b=prescribed_grf_motion(a,p,n,cfg)
+function b=prescribed_grf_motion(a,p,n,cfg,positionOnly)
 % Layout 4: independent stance time, shared x/z basis, actual Fx controls.
+if nargin<5, positionOnly=false; end
 ix=cfg.index; v=a(1); angle=a(2); r0=a(3); Ts=a(4); D=a(5);
 Tf=Ts*(1/D-1); T=Ts/D;
 cx=[0;a(ix.fx)';0]; cz=[0;a(ix.fz)';0];
@@ -11,10 +12,15 @@ vz0=p.g*(Ts*((endpoint.I-endpoint.J)*cz)/Sz-T/2);
 u=(1-cos(linspace(0,pi,n)'))/2; t=Ts*u;
 op=spline_operators(cfg.controlCount,u);
 x0=-r0*sin(angle); z0=r0*cos(angle);
-Fx=op.B*cx; Fz=Az*op.B*cz;
-vx=v+Ts*op.I*cx/p.m; x=x0+v*t+Ts^2*op.J*cx/p.m;
-vz=vz0+Az*Ts*op.I*cz/p.m-p.g*t;
+x=x0+v*t+Ts^2*op.J*cx/p.m;
 z=z0+vz0*t+Az*Ts^2*op.J*cz/p.m-p.g*t.^2/2;
+if positionOnly
+ b=struct('x',x,'z',z);
+ return;
+end
+Fx=op.B*cx; Fz=Az*op.B*cz;
+vx=v+Ts*op.I*cx/p.m;
+vz=vz0+Az*Ts*op.I*cz/p.m-p.g*t;
 b=struct('t',t,'x',x,'z',z,'vx',vx,'vz',vz,'Fx',Fx,'Fz',Fz,...
  'dFx',op.D*cx/Ts,'dFz',Az*op.D*cz/Ts,'Ts',Ts,'Tf',Tf,'T',T,'r0',r0,'vz0',vz0);
 b.flightTime=[0;Tf];

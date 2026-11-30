@@ -25,20 +25,20 @@ for row=1:count
   if isBroad
    z=a(iz)/sum(a(iz));
   else
-   z=projectBox(a(iz),lb(iz),ub(iz),ones(size(w)),1);
+   z=balanceWithinBounds(a(iz),lb(iz),ub(iz),ones(size(w)),1);
   end
   capacity=p.frictionCoefficient*p.m*p.g*z/(a(5)*(w*z'));
   lowerFx=max(lb(ix),-capacity); upperFx=min(ub(ix),capacity);
   if any(lowerFx>upperFx) || w*lowerFx'>1e-10 || w*upperFx'<-1e-10, continue; end
   trial=lowerFx+rand(stream,1,numel(ix)).*(upperFx-lowerFx);
-  fx=balanceHorizontalImpulse(trial,lowerFx,upperFx,w);
+  fx=balanceWithinBounds(trial,lowerFx,upperFx,w,0);
   a(iz)=z; a(ix)=fx;
   if ~reachesStance(a), continue; end
   accepted=true; break;
  end
  if ~accepted
   % The incumbent is a guaranteed fallback only if it satisfies the new box.
-  a=seed; b=prescribed_grf_motion(a,p,3,cfg);
+  a=seed; b=prescribed_grf_motion(a,p,3,trajectoryCfg);
   if ~reachesStance(a) || any(a<lb-1e-9 | a>ub+1e-9) || a(4)/a(5)<cfg.minGaitDuration-1e-9 || ...
     max(b.horizontalGRF.shapeConstraints)>1e-8 || abs(b.horizontalGRF.normalizedImpulse)>1e-8
    error('EFLM:StartGeneration','Cannot generate a start satisfying the cone and stance leg-length bounds.');
@@ -47,33 +47,23 @@ for row=1:count
  points(row,:)=(a-lo)./width;
 end
  function inside=reachesStance(a)
-  trajectory=prescribed_grf_motion(a,p,cfg.nodes,trajectoryCfg);
+  trajectory=prescribed_grf_motion(a,p,cfg.nodes,cfg,true);
   legLength=hypot(trajectory.x,trajectory.z);
   inside=all(legLength>=legLengthRange(1) & legLength<=legLengthRange(2));
  end
 end
 
-function fx=balanceHorizontalImpulse(trial,lower,upper,weights)
-% Move every control by the same fraction of its remaining room.
-impulse=weights*trial';
-fx=trial;
-if impulse==0, return; end
-if impulse>0, limit=lower; else, limit=upper; end
-limitImpulse=weights*limit';
-if impulse==limitImpulse, return; end % Degenerate box within feasibility tolerance.
-fraction=min(1,impulse/(impulse-limitImpulse));
-fx=(1-fraction)*trial+fraction*limit;
-end
-
-function x=projectBox(v,lb,ub,w,target)
-% Euclidean projection onto w*x'=target with box bounds (positive w).
-if w*lb'>target+1e-10 || w*ub'<target-1e-10
+function x=balanceWithinBounds(trial,lower,upper,weights,target)
+% Move all controls by the same fraction of their remaining room.
+if weights*lower'>target+1e-10 || weights*upper'<target-1e-10
  error('EFLM:StartGeneration','Inconsistent equality and box bounds.');
 end
-left=min((v-ub)./w)-1; right=max((v-lb)./w)+1;
-for iteration=1:60
- middle=(left+right)/2; x=min(ub,max(lb,v-middle*w));
- if w*x'>target, left=middle; else, right=middle; end
-end
-x=min(ub,max(lb,v-(left+right)/2*w));
+residual=weights*trial'-target;
+x=trial;
+if residual==0, return; end
+if residual>0, limit=lower; else, limit=upper; end
+limitResidual=weights*limit'-target;
+if residual==limitResidual, return; end % Degenerate box within feasibility tolerance.
+fraction=min(1,residual/(residual-limitResidual));
+x=(1-fraction)*trial+fraction*limit;
 end
