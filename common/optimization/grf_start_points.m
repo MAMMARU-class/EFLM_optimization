@@ -8,6 +8,11 @@ points=zeros(count,numel(lo)); seed=lo+problem.x0.*width;
 legLengthRange=[0.16,0.345]; % m; upper limit rounded outward from mechanism reach
 trajectoryCfg=cfg;
 trajectoryCfg.flightEndpointsOnly=true;
+if isfield(cfg,'toeAngleStartTable')
+ toeTable=cfg.toeAngleStartTable;
+else
+ toeTable=build_toe_angle_start_table(p);
+end
 for row=1:count
  if row==1 && isFirst && reachesStance(seed)
   points(row,:)=problem.x0;
@@ -41,7 +46,7 @@ for row=1:count
   a=seed; b=prescribed_grf_motion(a,p,3,trajectoryCfg);
   if ~reachesStance(a) || any(a<lb-1e-9 | a>ub+1e-9) || a(4)/a(5)<cfg.minGaitDuration-1e-9 || ...
     max(b.horizontalGRF.shapeConstraints)>1e-8 || abs(b.horizontalGRF.normalizedImpulse)>1e-8
-   error('EFLM:StartGeneration','Cannot generate a start satisfying the cone and stance leg-length bounds.');
+   error('EFLM:StartGeneration','Cannot generate a start satisfying the cone and stance geometry checks.');
   end
  end
  points(row,:)=(a-lo)./width;
@@ -50,6 +55,23 @@ end
   trajectory=prescribed_grf_motion(a,p,cfg.nodes,cfg,true);
   legLength=hypot(trajectory.x,trajectory.z);
   inside=all(legLength>=legLengthRange(1) & legLength<=legLengthRange(2));
+  if ~inside || isempty(toeTable), return; end
+  for node=1:numel(legLength)
+   radius=legLength(node);
+   if radius<toeTable.minRadius || radius>toeTable.maxRadius, continue; end
+   offset=(radius-toeTable.minRadius)/toeTable.step;
+   cellIndex=min(numel(toeTable.lower)-1,floor(offset)+1);
+   fraction=min(1,offset-(cellIndex-1));
+   legAngle=atan2(trajectory.z(node),-trajectory.x(node));
+   lower=(1-fraction)*toeTable.lower(cellIndex)+fraction*toeTable.lower(cellIndex+1)-legAngle;
+   upper=(1-fraction)*toeTable.upper(cellIndex)+fraction*toeTable.upper(cellIndex+1)-legAngle;
+   % An interval entirely inside one periodically repeated downward half-plane.
+   turn=floor((lower-pi)/(2*pi));
+   if lower>pi+2*pi*turn && upper<2*pi*(turn+1)
+    inside=false;
+    return;
+   end
+  end
  end
 end
 

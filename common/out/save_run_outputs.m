@@ -57,7 +57,9 @@ if isfield(r,'constraintChannels')
  if size(r.constraintChannels,2)>=16
   names=[names,{'frictionPositive','frictionNegative','normalForce'}];
  end
- if ismember(size(r.constraintChannels,2),[15 18])
+ if size(r.constraintChannels,2)==14
+  names=[names,{'toeAngleFromUp'}];
+ elseif ismember(size(r.constraintChannels,2),[15 18])
   names=[names,{'toeAngleLower','toeAngleUpper'}];
  end
  writetable(array2table([b.t,r.constraintChannels],'VariableNames',[{'t'},names]),...

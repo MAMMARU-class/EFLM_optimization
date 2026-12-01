@@ -15,6 +15,9 @@ if useLoadSeed
  radialSlope=imag(springDerivative.Rs+kneePerSpring.*kneeDerivative.Rs)/step;
  momentSlope=imag(springDerivative.Bs+kneePerSpring.*kneeDerivative.Bs)/step;
  coefficients=[d.Rs,d.Bs,radialSlope,momentSlope,kneePerSpring];
- tab.loadSeed=interp1(flipud(d.R),flipud(coefficients),'linear','pp');
+ tab.loadSeed=cell(1,size(coefficients,2));
+ for column=1:size(coefficients,2)
+  tab.loadSeed{column}=interp1(flipud(d.R),flipud(coefficients(:,column)),'linear','pp');
+ end
 end
 end

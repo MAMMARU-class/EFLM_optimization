@@ -9,19 +9,21 @@ Frd=(sum(V.*G+Y.*Gd,2)-Fr.*rd)./rad;
 Trd=V(:,2).*G(:,1)+Y(:,2).*Gd(:,1)-V(:,1).*G(:,2)-Y(:,1).*Gd(:,2);
 k=ppval(tab.inverse,min(tab.lRange(2),max(tab.lRange(1),rad)));
 s=zeros(n,1); converged=false; epsc=1e-20;
-usedLoadSeed=false;
 if isfield(tab,'loadSeed')
  inside=rad>=tab.lRange(1) & rad<=tab.lRange(2);
  query=min(tab.lRange(2),max(tab.lRange(1),rad));
- coefficients=ppval(tab.loadSeed,query(:).').';
+ coefficients=zeros(numel(query),numel(tab.loadSeed));
+ for column=1:numel(tab.loadSeed)
+  values=ppval(tab.loadSeed{column},query);
+  coefficients(:,column)=values(:);
+ end
  effectiveStiffness=p.ks+Fr.*coefficients(:,3)+Tr.*coefficients(:,4);
  displacement=-(p.preload+Fr.*coefficients(:,1)+Tr.*coefficients(:,2))./effectiveStiffness;
  knee=k+coefficients(:,5).*displacement;
  use=inside & effectiveStiffness>0.1*p.ks & displacement>0 & displacement<=p.smax & ...
   knee>=tab.kRange(1) & knee<=tab.kRange(2);
- k(use)=knee(use); s(use)=displacement(use); usedLoadSeed=any(use);
+ k(use)=knee(use); s(use)=displacement(use);
 end
-try
 remaining=(1:n)';
 for it=1:60
  current=exact_polar_geometry(k(remaining),s(remaining),p);
@@ -101,14 +103,20 @@ end
 channels=[(tau-hi)/p.tauMax,(lo-tau)/p.tauMax,...
  [h,k]-p.jointUpper,p.jointLower-[h,k],...
  (s-p.smax)/p.smax,(springLower-s)/p.smax,(abs(rpm)-p.rpmLimit)/p.rpmLimit,-b.z/p.lengthScale];
-if ~isfield(cfg,'constraintChannelCount') || cfg.constraintChannelCount~=15
+if ~isfield(cfg,'constraintChannelCount') || ~ismember(cfg.constraintChannelCount,[14 15])
  channels=[channels,(b.Fx-p.frictionCoefficient*b.Fz)/(p.m*p.g),...
   (-b.Fx-p.frictionCoefficient*b.Fz)/(p.m*p.g),-b.Fz/(p.m*p.g)];
 end
 if isfield(cfg,'layoutVersion') && cfg.layoutVersion==4
- % Contact -> adjacent toe-link joint; angle measured from world +x.
- toeAngle=atan2(sin(h+k-qa),-cos(h+k-qa));
- channels=[channels,-toeAngle/pi,(toeAngle-pi)/pi];
+ % Direction from the contact point to the adjacent toe-link joint.
+ linkAngle=h+k-qa;
+ if isfield(cfg,'constraintChannelCount') && cfg.constraintChannelCount==14
+  toeAngleFromUp=atan2(-cos(linkAngle),sin(linkAngle));
+  channels=[channels,(abs(toeAngleFromUp)-pi/2)/pi];
+ else
+  toeAngle=atan2(sin(linkAngle),-cos(linkAngle));
+  channels=[channels,-toeAngle/pi,(toeAngle-pi)/pi];
+ end
  % Ballistic height is concave: its minimum is at a flight endpoint.
  durationConstraints=[(cfg.minGaitDuration-b.T)/cfg.minGaitDuration;...
   -min(b.flightZ([1 end]))/p.lengthScale];
@@ -133,13 +141,6 @@ r=struct('a',a,'body',b,'s',s,'sd',sd,...
  'stopReaction',stopReaction,...
  'Fr',Fr,'tauR',Tr,'springForce',Fs,'springStiffness',K,'exactToeResidual',toe-Y,...
  'iterations',it,'elapsed',toc(watch),'success',true);
-catch ME
- if ~usedLoadSeed || ~ismember(ME.identifier,{'EFLM:Geometry','EFLM:Singular','EFLM:Convergence','EFLM:Stop','EFLM:Timeout'})
-  rethrow(ME);
- end
- r=sim_cycle_stage1_point_mass(a,p,rmfield(tab,'loadSeed'),cfg,n);
- r.elapsed=toc(watch);
-end
 
  function [aa,bb,cc,dd,detj]=systemJacobian(aa,bb,k,s,K,radialLoad,moment)
   dkgeom=exact_polar_geometry(k+1i*epsc,s,p);

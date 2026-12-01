@@ -44,8 +44,8 @@ addpath(genpath(fullfile(root,'common')),fullfile(root,'stage1_point_mass'));
   assert(numel(r.constraints)==121*cfg.constraintChannelCount+cfg.shapeConstraintCount+4);
   [~,~,points]=eflm_geometry(r.angles(:,1),r.angles(:,2),r.s,p);
   toeVector=points(:,:,4)-points(:,:,6);
-  toeAngle=atan2(toeVector(:,2),toeVector(:,1));
-  assert(max(abs(r.constraintChannels(:,end-1)+toeAngle/pi))<1e-10);
+  toeAngle=atan2(toeVector(:,1),toeVector(:,2));
+  assert(max(abs(r.constraintChannels(:,end)-(abs(toeAngle)-pi/2)/pi))<1e-10);
   found=true; break;
  end
  assert(found,'No mechanically evaluable test case.');

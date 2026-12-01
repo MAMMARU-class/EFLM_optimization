@@ -4,13 +4,12 @@ function [result,folder]=run_stage1_optimization(overrides)
 if nargin<1
     overrides=struct;
     % Each basic parameter is [lower, upper, initial].
-    overrides.vx0 = [3.0, 10.0, 1.0];         % initial horizontal speed [m/s]
+    overrides.vx0 = [3.0, 10.0, 4.0];         % initial horizontal speed [m/s]
     overrides.thetaL = deg2rad([35,65,50]);   % initial leg angle [rad]
     overrides.r0 = [0.24,0.33,0.30];          % initial leg length [m]
     overrides.stanceTime = [0.05,0.25,0.15];  % independent stance time [s]
     overrides.duty = [0.3,0.6,0.5];           % D = T_st / T
     overrides.minGaitDuration = 0.25;        % minimum T_st + T_fl [s]
-    overrides.minimumInteriorSpringDisplacement = 1e-4; % 0.1 mm, central 90% of stance
 
     % Both axes use the same basis and zero endpoint forces.
     overrides.controlCount = 11;
@@ -18,7 +17,7 @@ if nargin<1
 
     overrides.broadStarts = 500000;
     overrides.localStarts = 20000;
-    overrides.save_interval = 2000;          % completed starts per checkpoint
+    overrides.save_interval = 5000;          % completed starts per checkpoint
     overrides.resumeFolder = '';
     overrides.nodes = 121;                   % broad stance evaluation nodes
     overrides.narrowNodes = 1201;

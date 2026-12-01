@@ -4,6 +4,9 @@ if nargin<5, finishBroadEarly=false; end
 lo=cfg.lower; width=cfg.upper-lo; nv=numel(lo); timer=tic;
 cfg.broadNodes=cfg.nodes;
 cfg.flightEndpointsOnly=cfg.layoutVersion==4;
+if cfg.layoutVersion==4
+ cfg.toeAngleStartTable=build_toe_angle_start_table(p);
+end
 lastX=[]; lastR=[]; stage=0; completed=0; feasible=0;
 batchCompleted=0; batchFeasible=0; lineLength=0;
 progressGuard=onCleanup(@finishProgress); %#ok<NASGU>
@@ -110,6 +113,7 @@ if cfg.flightEndpointsOnly
  incumbentDense.body=sample_grf_flight(incumbentDense.body,p);
 end
 cfg=rmfield(cfg,'flightEndpointsOnly');
+if isfield(cfg,'toeAngleStartTable'), cfg=rmfield(cfg,'toeAngleStartTable'); end
 result=struct('parameters',p,'settings',cfg,'bestVariables',lo+incumbent.*width,...
  'final',incumbentDense,'elapsed',toc(timer));
 result.valid=result.final.maxViolation<=cfg.constraintTolerance && result.final.body.distance>0 && ...

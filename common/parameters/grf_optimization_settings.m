@@ -9,7 +9,7 @@ cfg.lower=[1 deg2rad(40) .26 .05 .3];
 cfg.upper=[3.5 deg2rad(65) .33 .25 .6];
 cfg.initial=[1 deg2rad(50) .30 .15 .5];
 cfg.minGaitDuration=.25; cfg.broadStarts=500000; cfg.localStarts=10000;
-cfg.minimumInteriorSpringDisplacement=1e-4; % m, from 5% to 95% of stance
+cfg.minimumInteriorSpringDisplacement=0; % m; allow the preload stop throughout stance
 cfg.save_interval=2000; cfg.narrowNodes=1201; cfg.parallelWorkers=20;
 cfg.w1=5; cfg.w2=1; cfg.targetSpeed=4; cfg.targetCoT=.3;
 cfg.objectiveKind='speed_cot_tradeoff';
@@ -67,6 +67,6 @@ bound=p.frictionCoefficient*p.m*p.g./(cfg.lower(5)*w);
 cfg.lower=[cfg.lower,-bound,zeros(1,n)];
 cfg.upper=[cfg.upper,bound,ones(1,n)];
 cfg.initial=[cfg.initial,zeros(1,n),ones(1,n)/n];
-cfg.constraintChannelCount=15;
+cfg.constraintChannelCount=14;
 cfg.shapeConstraintCount=2*n;
 end

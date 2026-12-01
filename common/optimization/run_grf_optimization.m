@@ -41,7 +41,7 @@ else
 end
 fprintf('Run folder: %s\n',folder);
 if cfg.layoutVersion==4
- cfg.constraintChannelCount=15; % Includes resumes with the older sampled cone channels.
+ cfg.constraintChannelCount=14;
  fprintf('Stage1 | independent stance time | %d controls | mu=%.3g\n',cfg.controlCount,p.frictionCoefficient);
 else
  fprintf('Resuming legacy stage1 with saved settings.\n');
