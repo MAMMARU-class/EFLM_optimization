@@ -4,7 +4,7 @@ if improved, cfg.flightEndpointsOnly=true; end
 channelCount=18;
 if isfield(cfg,'constraintChannelCount'), channelCount=cfg.constraintChannelCount; end
 lo=cfg.lower; span=cfg.upper-lo; n=numel(lo); lastX=[]; lastR=[];
-label='broad'; done=0; good=0; batchDone=0; batchGood=0; lineLength=0; total=cfg.broadStarts;
+label='broad'; done=0; good=0; batchDone=0; batchGood=0; generated=0; lineLength=0; total=cfg.broadStarts;
 try
 queue=[];
 if cfg.useParallel, queue=parallel.pool.DataQueue; afterEach(queue,@receive); end
@@ -36,7 +36,7 @@ for stage=1:2
   label='narrow'; total=cfg.localStarts; cfg.nodes=cfg.narrowNodes;
   lb=max(0,best-cfg.localRadius); ub=min(1,best+cfg.localRadius);
  end
- lastX=[]; lastR=[]; winner=[]; winnerR=[]; done=0; good=0; elapsed=0;
+ lastX=[]; lastR=[]; winner=[]; winnerR=[]; done=0; good=0; generated=0; elapsed=0;
  fprintf('%s: %d starts, %d nodes\n',label,total,cfg.nodes);
  for chunk=1:ceil(total/cfg.save_interval)
   first=(chunk-1)*cfg.save_interval+1; last=min(total,chunk*cfg.save_interval);
@@ -64,11 +64,9 @@ for stage=1:2
    else
     stream=RandStream('mt19937ar','Seed',mod(cfg.seed+chunk-1+(stage-1)*1e9,2^32));
     if improved
-     endLine;
      generation(first-1);
      points=start_motion_points(stream,last-first+1,p,cfg,tab,lb,ub,best,first==1,...
-      @(generated)generation(first-1+generated));
-     endLine;
+      @(count)generation(first-1+count));
     else
      points=lb+rand(stream,last-first+1,n).*(ub-lb);
      if isfield(cfg,'automaticTiming') && cfg.automaticTiming
@@ -114,7 +112,8 @@ for stage=1:2
    end
    problem=createOptimProblem('fmincon','objective',@objective,'nonlcon',@constraints,...
     'x0',points(1,:),'lb',lb,'ub',ub,'options',options);
-   batchDone=0; batchGood=0; clock=tic;
+   batchDone=0; batchGood=0; generated=last; progress;
+   clock=tic;
    [candidate,~,~,out]=run(ms,problem,CustomStartPointSet(points));
    drawnow;
    record=struct('first',first,'last',last,'total',total,'x',candidate,...
@@ -125,7 +124,7 @@ for stage=1:2
    rr=evaluate(record.x);
    if rr.success && (isempty(winner) || better(rr,winnerR)), winner=record.x; winnerR=rr; end
   end
-  done=last; good=good+record.feasibleStarts; elapsed=elapsed+record.elapsed;
+  done=last; generated=last; good=good+record.feasibleStarts; elapsed=elapsed+record.elapsed;
   batchDone=0; batchGood=0; progress;
  end
  endLine;
@@ -182,16 +181,18 @@ end
  function progress
   completed=done+batchDone; feasible=good+batchGood; fraction=min(1,completed/total);
   bars=floor(20*fraction);
-  line=sprintf('%s progress [%s%s] %3.0f%% | feasible %.1f%% (%d/%d)',label,...
-   repmat('=',1,bars),repmat(' ',1,20-bars),100*fraction,100*feasible/max(1,completed),feasible,completed);
-  fprintf('%s%s',repmat(char(8),1,lineLength),line); lineLength=numel(line);
+  line=sprintf('%s | generated %d/%d | optimized [%s%s] %3.0f%% (%d/%d) | feasible %.1f%% (%d/%d)',label,...
+   generated,total,repmat('=',1,bars),repmat(' ',1,20-bars),100*fraction,completed,total,...
+   100*feasible/max(1,completed),feasible,completed);
+  padding=repmat(' ',1,max(0,lineLength-numel(line)));
+  fprintf('%s%s%s',repmat(char(8),1,lineLength),line,padding);
+  lineLength=max(lineLength,numel(line));
  end
- function generation(generated)
-  fraction=generated/total;
-  bars=floor(20*fraction);
-  line=sprintf('%s generation [%s%s] %3.0f%% (%d/%d)',label,...
-   repmat('=',1,bars),repmat(' ',1,20-bars),100*fraction,generated,total);
-  fprintf('%s%s',repmat(char(8),1,lineLength),line); lineLength=numel(line);
+ function generation(count)
+  generated=count;
+  if count==done || mod(count-done,max(1,ceil(cfg.save_interval/20)))==0
+   progress;
+  end
  end
  function endLine
   if lineLength>0, fprintf('\n'); lineLength=0; end

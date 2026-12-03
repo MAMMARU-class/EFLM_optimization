@@ -8,7 +8,7 @@ if cfg.layoutVersion==4
  cfg.toeAngleStartTable=build_toe_angle_start_table(p);
 end
 lastX=[]; lastR=[]; stage=0; completed=0; feasible=0;
-batchCompleted=0; batchFeasible=0; lineLength=0;
+batchCompleted=0; batchFeasible=0; generated=0; lineLength=0;
 progressGuard=onCleanup(@finishProgress); %#ok<NASGU>
 if cfg.useParallel
  queue=parallel.pool.DataQueue; afterEach(queue,@receiveStart);
@@ -126,7 +126,7 @@ result.broadCompletedStarts=broadLimit;
 
  function [winner,stats]=searchChunks(label,total,baseProblem,searchLimit)
   stage=1; if strcmp(label,'narrow'), stage=2; end
-  completed=0; feasible=0; batchCompleted=0; batchFeasible=0;
+  completed=0; feasible=0; batchCompleted=0; batchFeasible=0; generated=0;
   winner=[]; winnerResult=[];
   elapsed=0; solverTotal=0; solverSuccess=0; solutions=0;
   chunkSize=cfg.save_interval; chunks=ceil(searchLimit/chunkSize);
@@ -146,12 +146,11 @@ result.broadCompletedStarts=broadLimit;
      error('EFLM:ResumeSettings','Checkpoint %s does not match start positions.',path);
     end
    else
-    finishProgress();
     chunkClock=tic; batchCompleted=0; batchFeasible=0;
-    showGeneration(label,first-1,total);
+    showGeneration(label,first-1,searchLimit);
     points=grf_start_chunk(checkpoints,label,chunk,total,cfg,baseProblem,...
-     @(generated)showGeneration(label,generated,total));
-    finishProgress();
+     @(count)showGeneration(label,count,searchLimit));
+    generated=last;
     showProgress(label,searchLimit);
     baseProblem.x0=points(1,:);
     [x,~,~,out,ss]=run(ms,baseProblem,CustomStartPointSet(points));
@@ -167,7 +166,7 @@ result.broadCompletedStarts=broadLimit;
     r=evaluate(record.x);
     if isempty(winner) || better(r,winnerResult), winner=record.x; winnerResult=r; end
    end
-   completed=last; feasible=feasible+record.feasibleStarts;
+   completed=last; generated=last; feasible=feasible+record.feasibleStarts;
    batchCompleted=0; batchFeasible=0;
    elapsed=elapsed+record.elapsed; solverTotal=solverTotal+record.localSolverTotal;
    solverSuccess=solverSuccess+record.localSolverSuccess; solutions=solutions+record.solutions;
@@ -198,18 +197,17 @@ result.broadCompletedStarts=broadLimit;
  function showProgress(label,total)
   done=completed+batchCompleted; good=feasible+batchFeasible;
   fraction=min(1,done/total); ratio=good/max(1,done); barWidth=20;
-  a=floor(barWidth*fraction); b=floor(barWidth*ratio);
-  line=sprintf('%s progress [%s%s] %3.0f%% | feasible [%s%s] %3.0f%% (%d/%d)',...
-   label,repmat('=',1,a),repmat(' ',1,barWidth-a),100*fraction,...
-   repmat('=',1,b),repmat(' ',1,barWidth-b),100*ratio,good,done);
+  filled=floor(barWidth*fraction);
+  line=sprintf('%s | generated %d/%d | optimized [%s%s] %3.0f%% (%d/%d) | feasible %.1f%% (%d/%d)',...
+   label,generated,total,repmat('=',1,filled),repmat(' ',1,barWidth-filled),...
+   100*fraction,done,total,100*ratio,good,done);
   writeProgressLine(line);
  end
- function showGeneration(label,generated,total)
-  fraction=generated/total;
-  barWidth=20; filled=floor(barWidth*fraction);
-  line=sprintf('%s generation [%s%s] %6.2f%% (%d/%d)',label,...
-   repmat('=',1,filled),repmat(' ',1,barWidth-filled),100*fraction,generated,total);
-  writeProgressLine(line);
+ function showGeneration(label,count,total)
+  generated=count;
+  if count==completed || mod(count-completed,max(1,ceil(cfg.save_interval/20)))==0
+   showProgress(label,total);
+  end
  end
  function writeProgressLine(line)
   if lineLength>0, fprintf(1,'%s',repmat(char(8),1,lineLength)); end
