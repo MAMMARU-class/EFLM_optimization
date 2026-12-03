@@ -6,7 +6,9 @@ backward=isfield(cfg,'deriveInitialHeight') && cfg.deriveInitialHeight;
 order=1:cfg.jumpCount;
 if backward, order=cfg.jumpCount:-1:1; end
 try
- tab=build_exact_geometry_cache(p);
+ improved=isfield(cfg,'improvedStartGeneration') && cfg.improvedStartGeneration;
+ tab=build_exact_geometry_cache(p,improved);
+ if improved, tab.startGeometry=build_toe_angle_start_table(p); end
  if isfield(cfg,'automaticTiming') && cfg.automaticTiming
   % Intermediate landing height is determined by the following optimized
   % jump. Before that solution exists, use a conservative geometric ceiling.

@@ -1,7 +1,11 @@
 function result=optimize_start_motion(p,tab,cfg,folder)
+improved=isfield(cfg,'improvedStartGeneration') && cfg.improvedStartGeneration;
+if improved, cfg.flightEndpointsOnly=true; end
+channelCount=18;
+if isfield(cfg,'constraintChannelCount'), channelCount=cfg.constraintChannelCount; end
 lo=cfg.lower; span=cfg.upper-lo; n=numel(lo); lastX=[]; lastR=[];
 label='broad'; done=0; good=0; batchDone=0; batchGood=0; lineLength=0; total=cfg.broadStarts;
-guard=onCleanup(@endLine); %#ok<NASGU>
+try
 queue=[];
 if cfg.useParallel, queue=parallel.pool.DataQueue; afterEach(queue,@receive); end
 options=optimoptions('fmincon','Algorithm',cfg.algorithm,'Display','off',...
@@ -59,45 +63,53 @@ for stage=1:2
      size(points,1)==last-first+1,'Start bounds mismatch.');
    else
     stream=RandStream('mt19937ar','Seed',mod(cfg.seed+chunk-1+(stage-1)*1e9,2^32));
-    points=lb+rand(stream,last-first+1,n).*(ub-lb);
-    if isfield(cfg,'automaticTiming') && cfg.automaticTiming
-     % Sample the coupled (T_st,D) wedge inside this stage's box.
-     timeLo=lo(1)+lb(1)*span(1); timeHi=lo(1)+ub(1)*span(1);
-     dutyLo=lo(2)+lb(2)*span(2); dutyHi=lo(2)+ub(2)*span(2);
-     minPeriod=max(cfg.minGaitDuration,cfg.minimumNecessaryTime);
-     flightMax=cfg.maximumFlightTime;
-     dutyLo=max([dutyLo,timeLo/(timeLo+flightMax),1-flightMax/minPeriod]);
-     dutyHi=min(dutyHi,timeHi/minPeriod);
-     assert(dutyLo<=dutyHi,'No feasible timing in the start-point box.');
-     duty=dutyLo+rand(stream,size(points,1),1)*(dutyHi-dutyLo);
-     timeMin=max(timeLo,duty*minPeriod);
-     timeMax=min(timeHi,duty./(1-duty)*flightMax);
-     assert(all(timeMin<=timeMax),'Invalid coupled time bounds.');
-     stance=timeMin+rand(stream,size(points,1),1).*(timeMax-timeMin);
-     points(:,1)=(stance-lo(1))/span(1);
-     points(:,2)=(duty-lo(2))/span(2);
-    end
-    if stage==1
-     z=points(:,cfg.index.fz); points(:,cfg.index.fz)=z./sum(z,2);
-     % A force-shaped seed directed toward the requested horizontal impulse.
-     for j=1:size(points,1)
-      a=lo+points(j,:).*span;
-      seedCfg=cfg; seedCfg.deriveInitialHeight=false; % Seed force generation does not require a feasible height.
-      b=prescribed_start_motion(a,p,3,seedCfg);
-      ep=spline_operators(cfg.controlCount,1);
-      cap=max(0,p.frictionCoefficient*b.grf.cz(3:end-1))';
-      shape=rand(stream,1,numel(cap)).*cap;
-      area=ep.I(3:end-1)*shape';
-      if area>0
-       initialVx=0;
-       if isfield(cfg,'initialState'), initialVx=cfg.initialState.vx; end
-       shape=shape*(p.m*(cfg.target.vx-initialVx)/(a(1)*area));
-       shape=min(cap,max(-cap,shape));
-      end
-      a(cfg.index.fx)=shape; points(j,:)=(a-lo)./span;
+    if improved
+     endLine;
+     generation(first-1);
+     points=start_motion_points(stream,last-first+1,p,cfg,tab,lb,ub,best,first==1,...
+      @(generated)generation(first-1+generated));
+     endLine;
+    else
+     points=lb+rand(stream,last-first+1,n).*(ub-lb);
+     if isfield(cfg,'automaticTiming') && cfg.automaticTiming
+      % Sample the coupled (T_st,D) wedge inside this stage's box.
+      timeLo=lo(1)+lb(1)*span(1); timeHi=lo(1)+ub(1)*span(1);
+      dutyLo=lo(2)+lb(2)*span(2); dutyHi=lo(2)+ub(2)*span(2);
+      minPeriod=max(cfg.minGaitDuration,cfg.minimumNecessaryTime);
+      flightMax=cfg.maximumFlightTime;
+      dutyLo=max([dutyLo,timeLo/(timeLo+flightMax),1-flightMax/minPeriod]);
+      dutyHi=min(dutyHi,timeHi/minPeriod);
+      assert(dutyLo<=dutyHi,'No feasible timing in the start-point box.');
+      duty=dutyLo+rand(stream,size(points,1),1)*(dutyHi-dutyLo);
+      timeMin=max(timeLo,duty*minPeriod);
+      timeMax=min(timeHi,duty./(1-duty)*flightMax);
+      assert(all(timeMin<=timeMax),'Invalid coupled time bounds.');
+      stance=timeMin+rand(stream,size(points,1),1).*(timeMax-timeMin);
+      points(:,1)=(stance-lo(1))/span(1);
+      points(:,2)=(duty-lo(2))/span(2);
      end
+     if stage==1
+      z=points(:,cfg.index.fz); points(:,cfg.index.fz)=z./sum(z,2);
+      % A force-shaped seed directed toward the requested horizontal impulse.
+      for j=1:size(points,1)
+       a=lo+points(j,:).*span;
+       seedCfg=cfg; seedCfg.deriveInitialHeight=false; % Seed force generation does not require a feasible height.
+       b=prescribed_start_motion(a,p,3,seedCfg);
+       ep=spline_operators(cfg.controlCount,1);
+       cap=max(0,p.frictionCoefficient*b.grf.cz(3:end-1))';
+       shape=rand(stream,1,numel(cap)).*cap;
+       area=ep.I(3:end-1)*shape';
+       if area>0
+        initialVx=0;
+        if isfield(cfg,'initialState'), initialVx=cfg.initialState.vx; end
+        shape=shape*(p.m*(cfg.target.vx-initialVx)/(a(1)*area));
+        shape=min(cap,max(-cap,shape));
+       end
+       a(cfg.index.fx)=shape; points(j,:)=(a-lo)./span;
+      end
+     end
+     if first==1, points(1,:)=best; end
     end
-    if first==1, points(1,:)=best; end
     atomic(pointPath,struct('points',points,'lb',lb,'ub',ub,'total',total));
    end
    problem=createOptimProblem('fmincon','objective',@objective,'nonlcon',@constraints,...
@@ -120,12 +132,20 @@ for stage=1:2
  if isempty(winner), error('EFLM:NoSolution','No %s-stage solution found.',label); end
  best=winner; stats.(label)=struct('starts',done,'feasibleStarts',good,'elapsed',elapsed);
 end
-cfg.nodes=cfg.finalNodes; lastX=[]; lastR=[]; final=evaluate(best);
+cfg.nodes=cfg.finalNodes; lastX=[]; lastR=[];
+if improved
+ cfg=rmfield(cfg,'flightEndpointsOnly');
+end
+final=evaluate(best);
 if ~final.success, error('EFLM:NoSolution','Final evaluation failed.'); end
 result=struct('parameters',p,'settings',cfg,'bestVariables',lo+best.*span,...
  'final',final,'stageStats',stats,'valid',final.maxViolation<=cfg.constraintTolerance);
 result.status='completed_but_infeasible';
 if result.valid, result.status='feasible_within_sampled_constraints'; end
+catch failure
+ endLine;
+ rethrow(failure);
+end
 
  function r=evaluate(x)
   if isequal(x,lastX), r=lastR; return; end
@@ -135,7 +155,7 @@ if result.valid, result.status='feasible_within_sampled_constraints'; end
   catch ME
    if ~startsWith(ME.identifier,'EFLM:'), rethrow(ME); end
    r=struct('success',false,'objective',cfg.penalty+sum(x.^2),'maxViolation',Inf,...
-    'constraintEnvelope',ones(18+cfg.shapeConstraintCount+5,1),'equalityConstraints',ones(3,1));
+    'constraintEnvelope',ones(channelCount+cfg.shapeConstraintCount+5,1),'equalityConstraints',ones(3,1));
    if isfield(cfg,'maximumFlightTime'), r.constraintEnvelope(end+1)=1; end
    if isfield(cfg,'deriveInitialHeight') && cfg.deriveInitialHeight
     r.equalityConstraints=ones(2,1);
@@ -164,6 +184,13 @@ if result.valid, result.status='feasible_within_sampled_constraints'; end
   bars=floor(20*fraction);
   line=sprintf('%s progress [%s%s] %3.0f%% | feasible %.1f%% (%d/%d)',label,...
    repmat('=',1,bars),repmat(' ',1,20-bars),100*fraction,100*feasible/max(1,completed),feasible,completed);
+  fprintf('%s%s',repmat(char(8),1,lineLength),line); lineLength=numel(line);
+ end
+ function generation(generated)
+  fraction=generated/total;
+  bars=floor(20*fraction);
+  line=sprintf('%s generation [%s%s] %3.0f%% (%d/%d)',label,...
+   repmat('=',1,bars),repmat(' ',1,20-bars),100*fraction,generated,total);
   fprintf('%s%s',repmat(char(8),1,lineLength),line); lineLength=numel(line);
  end
  function endLine

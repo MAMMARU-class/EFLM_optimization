@@ -35,7 +35,7 @@ for row=1:count
   if isBroad
    z=a(iz)/sum(a(iz));
   else
-   z=balanceWithinBounds(a(iz),lb(iz),ub(iz),ones(size(w)),1);
+   z=balance_grf_within_bounds(a(iz),lb(iz),ub(iz),ones(size(w)),1);
   end
   capacity=p.frictionCoefficient*p.m*p.g*z/(a(5)*(w*z'));
   lowerFx=max(lb(ix),-capacity); upperFx=min(ub(ix),capacity);
@@ -44,7 +44,7 @@ for row=1:count
    continue;
   end
   trial=lowerFx+rand(stream,1,numel(ix)).*(upperFx-lowerFx);
-  fx=balanceWithinBounds(trial,lowerFx,upperFx,w,0);
+  fx=balance_grf_within_bounds(trial,lowerFx,upperFx,w,0);
   a(iz)=z; a(ix)=fx;
   [passesScreen,failedCheck]=reachesStance(a);
   if ~passesScreen
@@ -68,58 +68,7 @@ for row=1:count
  if ~isempty(onGenerated), onGenerated(row); end
 end
  function [inside,failedCheck]=reachesStance(a)
-  failedCheck=2;
   trajectory=prescribed_grf_motion(a,p,cfg.nodes,cfg,true,true);
-  legLength=hypot(trajectory.x,trajectory.z);
-  inside=all(legLength>=legLengthRange(1) & legLength<=legLengthRange(2));
-  if ~inside, return; end
-  moment=trajectory.z.*trajectory.Fx-trajectory.x.*trajectory.Fz;
-  torqueLimit=p.tauMax*(1+cfg.constraintTolerance);
-  inside=all(abs(moment)<=torqueLimit);
-  if ~inside, failedCheck=4; return; end
-  if isempty(toeTable), return; end
-  radialLoad=(trajectory.x.*trajectory.Fx+trajectory.z.*trajectory.Fz)./legLength;
-  for node=1:numel(legLength)
-   radius=legLength(node);
-   if radius<toeTable.minRadius || radius>toeTable.maxRadius, continue; end
-   offset=(radius-toeTable.minRadius)/toeTable.step;
-   cellIndex=min(numel(toeTable.lower)-1,floor(offset)+1);
-   fraction=min(1,offset-(cellIndex-1));
-   legAngle=atan2(trajectory.z(node),-trajectory.x(node));
-   lower=(1-fraction)*toeTable.lower(cellIndex)+fraction*toeTable.lower(cellIndex+1)-legAngle;
-   upper=(1-fraction)*toeTable.upper(cellIndex)+fraction*toeTable.upper(cellIndex+1)-legAngle;
-   % An interval entirely inside one periodically repeated downward half-plane.
-   turn=floor((lower-pi)/(2*pi));
-   if lower>pi+2*pi*turn && upper<2*pi*(turn+1)
-    inside=false;
-    failedCheck=3;
-    return;
-   end
-   loads=[radialLoad(node),moment(node)];
-   torqueAtLower=toeTable.kneeLower(cellIndex,:).*loads;
-   torqueAtUpper=toeTable.kneeUpper(cellIndex,:).*loads;
-   minTorque=sum(min(torqueAtLower,torqueAtUpper));
-   maxTorque=sum(max(torqueAtLower,torqueAtUpper));
-   if maxTorque < -torqueLimit || minTorque > torqueLimit
-    inside=false;
-    failedCheck=5;
-    return;
-   end
-  end
+  [inside,failedCheck]=check_grf_start_geometry(trajectory,p,toeTable,legLengthRange,cfg.constraintTolerance);
  end
-end
-
-function x=balanceWithinBounds(trial,lower,upper,weights,target)
-% Move all controls by the same fraction of their remaining room.
-if weights*lower'>target+1e-10 || weights*upper'<target-1e-10
- error('EFLM:StartGeneration','Inconsistent equality and box bounds.');
-end
-residual=weights*trial'-target;
-x=trial;
-if residual==0, return; end
-if residual>0, limit=lower; else, limit=upper; end
-limitResidual=weights*limit'-target;
-if residual==limitResidual, return; end % Degenerate box within feasibility tolerance.
-fraction=min(1,residual/(residual-limitResidual));
-x=(1-fraction)*trial+fraction*limit;
 end
