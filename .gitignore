@@ -5,3 +5,4 @@ usls_forward
 *.asv
 
 resources
+/model/**/OldVersions/
