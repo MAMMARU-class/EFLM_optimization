@@ -135,7 +135,6 @@ result.broadCompletedStarts=broadLimit;
   else
    fprintf('%s: %d starts, %d nodes\n',label,total,cfg.nodes);
   end
-  showProgress(label,searchLimit);
   for chunk=1:chunks
    first=(chunk-1)*chunkSize+1; last=min(chunk*chunkSize,total);
    path=fullfile(checkpoints,sprintf('%s_%05d.mat',label,chunk));
@@ -147,8 +146,13 @@ result.broadCompletedStarts=broadLimit;
      error('EFLM:ResumeSettings','Checkpoint %s does not match start positions.',path);
     end
    else
+    finishProgress();
     chunkClock=tic; batchCompleted=0; batchFeasible=0;
-    points=grf_start_chunk(checkpoints,label,chunk,total,cfg,baseProblem);
+    showGeneration(label,first-1,total);
+    points=grf_start_chunk(checkpoints,label,chunk,total,cfg,baseProblem,...
+     @(generated)showGeneration(label,generated,total));
+    finishProgress();
+    showProgress(label,searchLimit);
     baseProblem.x0=points(1,:);
     [x,~,~,out,ss]=run(ms,baseProblem,CustomStartPointSet(points));
     if cfg.useParallel, drawnow; end % Deliver completed worker messages before saving.
@@ -169,7 +173,7 @@ result.broadCompletedStarts=broadLimit;
    solverSuccess=solverSuccess+record.localSolverSuccess; solutions=solutions+record.solutions;
    showProgress(label,searchLimit);
   end
-  fprintf('\n'); lineLength=0;
+  finishProgress();
   stats=struct('starts',solverTotal,'successfulStarts',solverSuccess,...
    'distinctSolutions',solutions,'feasibleStarts',feasible,'elapsed',elapsed);
  end
@@ -198,6 +202,16 @@ result.broadCompletedStarts=broadLimit;
   line=sprintf('%s progress [%s%s] %3.0f%% | feasible [%s%s] %3.0f%% (%d/%d)',...
    label,repmat('=',1,a),repmat(' ',1,barWidth-a),100*fraction,...
    repmat('=',1,b),repmat(' ',1,barWidth-b),100*ratio,good,done);
+  writeProgressLine(line);
+ end
+ function showGeneration(label,generated,total)
+  fraction=generated/total;
+  barWidth=20; filled=floor(barWidth*fraction);
+  line=sprintf('%s generation [%s%s] %6.2f%% (%d/%d)',label,...
+   repmat('=',1,filled),repmat(' ',1,barWidth-filled),100*fraction,generated,total);
+  writeProgressLine(line);
+ end
+ function writeProgressLine(line)
   if lineLength>0, fprintf(1,'%s',repmat(char(8),1,lineLength)); end
   padding=max(0,lineLength-numel(line)); fprintf(1,'%s%s',line,repmat(' ',1,padding));
   lineLength=numel(line)+padding;

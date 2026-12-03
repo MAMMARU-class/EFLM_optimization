@@ -8,6 +8,7 @@ root=fileparts(mfilename('fullpath'));
 defaults.runFolder=fullfile(root,'_logs','stage1_point_mass','20261201_005204_751');
 defaults.count=2000;
 defaults.workers=20;                     % 0 runs in serial
+defaults.retryMaxEvaluations=500;         % one retry for every infeasible first result
 defaults.useCurrentCode=true;            % false uses the original source and settings
 % Basic ranges from the 20261126_124653_117 run.
 defaults.ranges.changeRanges=true;       % false uses the saved parameter ranges
@@ -69,11 +70,13 @@ options=optimoptions('fmincon','Algorithm',cfg.algorithm,'Display','off',...
  'MaxIterations',cfg.maxIterations,'MaxFunctionEvaluations',cfg.maxEvaluations,...
  'ConstraintTolerance',cfg.constraintTolerance,'StepTolerance',cfg.stepTolerance,...
  'FiniteDifferenceStepSize',1e-6);
+retryOptions=optimoptions(options,'MaxFunctionEvaluations',defaults.retryMaxEvaluations);
 names=constraintNames(cfg);
 folder=fullfile(root,'_logs','stage1_diagnostics',char(datetime('now','Format','yyyyMMdd_HHmmss_SSS')));
 mkdir(folder);
 fprintf('Run folder: %s\n',folder);
 fprintf('Model source: %s\n',source);
+fprintf('Restart budget: %d evaluations per initially infeasible trial\n',defaults.retryMaxEvaluations);
 if isfield(cfg,'minimumInteriorSpringDisplacement')
  fprintf('Interior spring minimum: %.6g mm\n',1000*cfg.minimumInteriorSpringDisplacement);
 end
@@ -94,7 +97,7 @@ fprintf('broad: %d starts, %d nodes\n',count,cfg.nodes);
 showProgress();
 if workers>0
  parfor (i=1:count,workers)
-  record=solveTrial(starts(i,:),cfg,p,tab,problem,options,names);
+  record=solveTrial(starts(i,:),cfg,p,tab,problem,options,retryOptions,names);
   results{i}=record;
   send(queue,record.feasible);
  end
@@ -102,16 +105,17 @@ if workers>0
  delete(listener);
 else
  for i=1:count
-  results{i}=solveTrial(starts(i,:),cfg,p,tab,problem,options,names);
+  results{i}=solveTrial(starts(i,:),cfg,p,tab,problem,options,retryOptions,names);
   receiveProgress(results{i}.feasible);
  end
 end
 records=vertcat(results{:});
 completed=count; feasible=nnz([records.feasible]);
 showProgress(); fprintf('\n');
-trials=struct2table(rmfield(records,{'violated','evaluationErrors'}));
+trials=struct2table(rmfield(records,{'violated','evaluationErrors','initialVariables','retryVariables','retryEvaluationErrors'}));
 trials=addvars(trials,indices,'Before',1,'NewVariableNames','startIndex');
 writetable(trials,fullfile(folder,'trials.csv'));
+writeRetrySummary(trials,cfg.constraintTolerance,folder);
 writetable(countLabels(trials.kneeLowerReason),fullfile(folder,'knee_torque_lower_reasons.csv'));
 violations=vertcat(records.violated);
 writetable(table(names(:),sum(violations,1)',...
@@ -121,6 +125,8 @@ errors=vertcat(records.evaluationErrors);
 writetable(countLabels(errors),fullfile(folder,'evaluation_errors.csv'));
 save(fullfile(folder,'diagnostics.mat'),'records','indices','names','runFolder','cfg','ranges','starts','source');
 fprintf('Feasible: %d/%d. Diagnostics saved in %s\n',nnz(trials.feasible),count,folder);
+fprintf('Recovered: %d/%d restarted. Feasible after restart: %d/%d\n',...
+ nnz(trials.retryFeasible),nnz(trials.retryAttempted),nnz(trials.feasible | trials.retryFeasible),count);
 if any(trials.feasible)
  fprintf('Fastest feasible mean speed: %.6g m/s\n',max(trials.meanSpeed(trials.feasible)));
 end
@@ -161,7 +167,7 @@ cfg.lower(cfg.index.fx)=-forceBounds;
 cfg.upper(cfg.index.fx)=forceBounds;
 end
 
-function record=solveTrial(start,cfg,p,tab,problem,options,names)
+function record=solveTrial(start,cfg,p,tab,problem,options,retryOptions,names)
 lastX=[]; lastResult=[]; errors=strings(0,1); clock=tic;
 [x,~,flag,output]=fmincon(@objective,start,[],[],problem.Aeq,problem.beq,...
  problem.lb,problem.ub,@constraints,options);
@@ -208,6 +214,36 @@ record=struct('feasible',final.success && final.maxViolation<=cfg.constraintTole
  'kneeWorstLowerTorqueNm',worstTorque,'kneeWorstLowerRPM',worstRpm,...
  'kneeWorstLowerLimitNm',worstLower,'kneeWorstLowerExcessNm',worstExcess,...
  'kneeLowerReason',kneeLowerReason,'violated',violated,'evaluationErrors',errors);
+record.initialVariables=x(:)';
+record.retryAttempted=~record.feasible;
+record.retryFeasible=false;
+record.retryMaxViolation=NaN;
+record.retryMeanSpeed=NaN;
+record.retryExitFlag=NaN;
+record.retryFunctionEvaluations=0;
+record.retrySeconds=0;
+record.retryError="";
+record.retryVariables=[];
+record.retryEvaluationErrors=strings(0,1);
+if record.retryAttempted
+ retryClock=tic;
+ errors=strings(0,1);
+ [retryX,~,retryFlag,retryOutput]=fmincon(@objective,x,[],[],problem.Aeq,problem.beq,...
+  problem.lb,problem.ub,@constraints,retryOptions);
+ retryFinal=evaluate(retryX);
+ record.retryVariables=retryX(:)';
+ record.retryFeasible=retryFinal.success && retryFinal.maxViolation<=cfg.constraintTolerance;
+ record.retryMaxViolation=retryFinal.maxViolation;
+ if retryFinal.success
+  record.retryMeanSpeed=retryFinal.body.speed;
+ else
+  record.retryError=string(retryFinal.errorIdentifier);
+ end
+ record.retryExitFlag=retryFlag;
+ record.retryFunctionEvaluations=retryOutput.funcCount;
+ record.retrySeconds=toc(retryClock);
+ record.retryEvaluationErrors=errors;
+end
 
  function value=objective(x)
   result=evaluate(x); value=result.objective;
@@ -232,6 +268,31 @@ record=struct('feasible',final.success && final.maxViolation<=cfg.constraintTole
   end
   lastX=x; lastResult=result;
  end
+end
+
+function writeRetrySummary(trials,tolerance,folder)
+retry=trials(trials.retryAttempted,:);
+edges=[0,2,5,10,25,50,100,500,Inf];
+labels=strings(numel(edges),1);
+attempted=zeros(size(labels)); recovered=attempted; seconds=attempted; evaluations=attempted;
+ratio=retry.maxViolation/tolerance;
+for i=1:numel(edges)
+ if i<numel(edges)
+  selected=ratio>edges(i) & ratio<=edges(i+1) & isfinite(ratio);
+  labels(i)=sprintf('(%.0f, %.0f]',edges(i),edges(i+1));
+ else
+  selected=~isfinite(ratio);
+  labels(i)="initial_evaluation_failed";
+ end
+ attempted(i)=nnz(selected);
+ recovered(i)=nnz(retry.retryFeasible(selected));
+ seconds(i)=sum(retry.retrySeconds(selected));
+ evaluations(i)=sum(retry.retryFunctionEvaluations(selected));
+end
+summary=table(labels,attempted,recovered,recovered./attempted,seconds,evaluations,...
+ 'VariableNames',{'initialViolationOverTolerance','attempted','recovered','recoveryRate',...
+ 'workerSeconds','functionEvaluations'});
+writetable(summary,fullfile(folder,'retry_by_violation.csv'));
 end
 
 function names=constraintNames(cfg)

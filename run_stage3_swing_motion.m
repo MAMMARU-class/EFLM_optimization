@@ -12,6 +12,7 @@ if nargin<1
     overrides.narrowNodes=1201;              % narrow evaluation points
     overrides.broadStarts=5000;
     overrides.localStarts=1000;
+    overrides.weights=[0 0 1];               % joint acceleration, torque, foot angular momentum
     overrides.useParallel=true;
     overrides.parallelWorkers=20;
 end

@@ -20,22 +20,18 @@ for phase=1:2
  else, count=cfg.localStarts; nodes=cfg.narrowNodes; end
  u=linspace(0,1,nodes)'; [B,D,A]=basis(n,u);
  center=best;
- tGrid=u*Tf;
- springGrid=from.s(end)+(to.s(1)-from.s(end))*(10*u.^3-15*u.^4+6*u.^5);
- low=Inf(size(u)); high=-Inf(size(u));
- for knee=linspace(p.jointLower(2),p.jointUpper(2),101)
-  geo=exact_polar_geometry(knee+zeros(size(u)),springGrid,p);
-  low=min(low,geo.R); high=max(high,geo.R);
- end
- height=from.body.z(end)+from.body.vz(end)*tGrid-p.g*tGrid.^2/2;
+ grid=prepareGrid(u);
  feasibleCount=0; lineLength=0;
  if phase==1, label='broad'; else, label='narrow'; end
  showProgress(0);
  completedCount=0;
  queue=parallel.pool.DataQueue; afterEach(queue,@receiveProgress);
  starts=repmat(center,1,count);
- if phase==1, starts(:,2:end)=randn(numel(center),count-1);
- else, starts(:,2:end)=center+randn(numel(center),count-1)*cfg.localRadius; end
+ % Scale leg length in metres and leg angle in radians separately.
+ scale=[repmat(max(grid.high-grid.low),size(Z,2),1);repmat(pi,size(Z,2),1)];
+ spread=.25;
+ if phase==2, spread=cfg.localRadius; end
+ starts(:,2:end)=center+spread*scale.*randn(numel(center),count-1);
  records=cell(count,1);
  workers=0; if cfg.useParallel, workers=cfg.parallelWorkers; end
  solveOne=@solveStart;
@@ -60,7 +56,10 @@ for phase=1:2
 end
 y=best;
 C=C0+Z*reshape(y,[],2);
-u=linspace(0,1,cfg.finalNodes)'; [B,D,A]=basis(n,u);
+if numel(u)~=cfg.finalNodes
+ u=linspace(0,1,cfg.finalNodes)'; [B,D,A]=basis(n,u);
+ grid=prepareGrid(u);
+end
 out=evaluate(C); out.controls=C; out.exitflag=flag; out.solver=info;
 out.boundaryResidual=H*C-rhs;
 out.maxViolation=max([0;out.constraints;abs(out.boundaryResidual(:))]);
@@ -70,15 +69,34 @@ out.touchdownVelocityAfter=[0 0];
 out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive spring displacement';
 
  function record=solveStart(candidate)
-  record=struct('y',[],'cost',Inf,'violation',Inf,'flag',0,'solver',struct,'feasible',false);
-  seed=candidate;
-  [candidate,~,projectionFlag]=fmincon(@(v)sum((v-seed).^2),candidate,[],[],[],[],[],[],@startConstraints,options);
-  [cs,~]=startConstraints(candidate);
-  if projectionFlag<=0 || max([0;cs])>cfg.constraintTolerance, return; end
-  [solution,costValue,exitValue,solverInfo]=fmincon(@objective,candidate,[],[],[],[],[],[],@constraints,options);
-  [residual,~]=constraints(solution); violationValue=max([0;residual]);
+  lastCandidate=[]; lastEvaluation=[];
+  if isempty(candidate)
+   solution=candidate; exitValue=0; solverInfo=struct;
+   evaluated=evaluate(C0);
+  else
+   [solution,~,exitValue,solverInfo]=fmincon(@trialObjective,candidate,[],[],[],[],[],[],@trialConstraints,options);
+   evaluated=evaluateTrial(solution);
+  end
+  costValue=evaluated.cost; violationValue=max([0;evaluated.constraints]);
   record=struct('y',solution,'cost',costValue,'violation',violationValue,'flag',exitValue,...
    'solver',solverInfo,'feasible',isfinite(costValue)&&violationValue<=cfg.constraintTolerance);
+
+  function value=trialObjective(candidateY)
+   result=evaluateTrial(candidateY); value=result.cost;
+  end
+  function [c,e]=trialConstraints(candidateY)
+   result=evaluateTrial(candidateY);
+   % Each channel is feasible exactly when its worst sampled node is feasible.
+   c=max(reshape(result.constraints,numel(grid.t),[]),[],1)';
+   e=[];
+  end
+  function result=evaluateTrial(candidateY)
+   if ~isequal(candidateY,lastCandidate)
+    lastEvaluation=evaluate(C0+Z*reshape(candidateY,[],2));
+    lastCandidate=candidateY;
+   end
+   result=lastEvaluation;
+  end
  end
  function receiveProgress(value)
   completedCount=completedCount+1; feasibleCount=feasibleCount+value;
@@ -95,33 +113,48 @@ out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive
   lineLength=numel(line);
  end
 
- function f=objective(y)
-  r=evaluate(C0+Z*reshape(y,[],2)); f=r.cost;
- end
- function [c,e]=constraints(y)
-  r=evaluate(C0+Z*reshape(y,[],2)); c=r.constraints; e=[];
- end
- function [c,e]=startConstraints(y)
-  v=B*(C0+Z*reshape(y,[],2));
-  c=[(low-v(:,1))/p.lengthScale;(v(:,1)-high)/p.lengthScale;...
-   (cfg.minimumHeight-height+v(:,1).*cos(v(:,2)))/p.lengthScale;...
-   abs(v(:,2))-pi/2]; e=[];
+ function data=prepareGrid(gridU)
+  time=gridU*Tf; body=from.body;
+  spring=from.s(end)+(to.s(1)-from.s(end))*(10*gridU.^3-15*gridU.^4+6*gridU.^5);
+  data.t=time; data.spring=spring;
+  data.hip=[body.x(end)+body.vx(end)*time,body.z(end)+body.vz(end)*time-p.g*time.^2/2];
+  data.hipv=[body.vx(end)+zeros(size(time)),body.vz(end)-p.g*time];
+  [springValues,~,data.springIndex]=unique(spring);
+  knee=linspace(p.jointLower(2),p.jointUpper(2),257);
+  geometry=exact_polar_geometry(knee+zeros(size(springValues)),springValues+zeros(size(knee)),p);
+  assert(all(isfinite(geometry.R),'all') && all(diff(geometry.R,1,2)<0,'all'),...
+   'Swing inverse geometry requires a finite, monotone knee branch.');
+  lower=geometry.R(:,end); upper=geometry.R(:,1);
+  data.low=lower(data.springIndex); data.high=upper(data.springIndex);
+  data.kneeTable=zeros(numel(springValues),numel(knee));
+  for row=1:numel(springValues)
+   radii=linspace(lower(row),upper(row),numel(knee));
+   data.kneeTable(row,:)=interp1(fliplr(geometry.R(row,:)),fliplr(knee),radii,'linear');
+  end
  end
  function r=evaluate(C)
-  t=u*Tf; v=B*C; vd=D*C/Tf; va=A*C/Tf^2;
+  t=grid.t; v=B*C; vd=D*C/Tf; va=A*C/Tf^2;
   l=v(:,1); th=v(:,2); ld=vd(:,1); td=vd(:,2);
   er=[sin(th),-cos(th)]; et=[cos(th),sin(th)];
   rel=l.*er; relv=ld.*er+l.*td.*et;
   rela=(va(:,1)-l.*td.^2).*er+(2*ld.*td+l.*va(:,2)).*et;
-  body=from.body;
-  hip=[body.x(end)+body.vx(end)*t,body.z(end)+body.vz(end)*t-p.g*t.^2/2];
-  hipv=[body.vx(end)+zeros(size(t)),body.vz(end)-p.g*t];
-  spring=from.s(end)+(to.s(1)-from.s(end))*(10*u.^3-15*u.^4+6*u.^5);
-  k=ones(size(u))*mean(p.jointLower(2)+[0 p.jointUpper(2)-p.jointLower(2)]);
-  for it=1:20
+  hip=grid.hip; hipv=grid.hipv; spring=grid.spring;
+  target=min(grid.high,max(grid.low,l));
+  columns=size(grid.kneeTable,2);
+  position=(columns-1)*(target-grid.low)./(grid.high-grid.low);
+  col=min(columns-1,floor(position)+1);
+  fraction=position-(col-1);
+  left=sub2ind(size(grid.kneeTable),grid.springIndex,col);
+  right=sub2ind(size(grid.kneeTable),grid.springIndex,col+1);
+  lowerKnee=grid.kneeTable(left); upperKnee=grid.kneeTable(right);
+  k=(1-fraction).*lowerKnee(:)+fraction.*upperKnee(:);
+  for it=1:3
    geo=exact_polar_geometry(k,spring,p);
-   step=(geo.R-l)./geo.Rk;
-   k=max(p.jointLower(2),min(p.jointUpper(2),k-max(-.15,min(.15,step))));
+   residual=geo.R-target;
+   update=abs(residual)>1e-10;
+   if ~any(update), break; end
+   nextK=k(update)-residual(update)./geo.Rk(update);
+   k(update)=max(p.jointLower(2),min(p.jointUpper(2),nextK));
   end
   geo=exact_polar_geometry(k,spring,p); h=pi/2-th-geo.beta;
   q=[h k]; qd=[gradient(h,t),gradient(k,t)]; qdd=[gradient(qd(:,1),t),gradient(qd(:,2),t)];
@@ -133,7 +166,7 @@ out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive
    (l.^2.*td/(L^2/timeRef)).^2];
   c=[reshape(q-p.jointUpper,[],1);reshape(p.jointLower-q,[],1);...
    reshape(abs(qd)/(p.rpmLimit*2*pi/60)-1,[],1);...
-   (cfg.minimumHeight-hip(:,2)-rel(:,2))/L; -l/L;...
+   (cfg.minimumHeight-hip(:,2)-rel(:,2))/L; (grid.low-l)/L; (l-grid.high)/L;...
    (abs(geo.R-l)-1e-8)/L; abs(th)/(pi/2)-1];
   r=struct('t',t,'l',l,'theta',th,'q',q,'qd',qd,'qdd',qdd,'tau',tau,...
    'foot',hip+rel,'footVelocity',hipv+relv,'springDisplacement',spring,...

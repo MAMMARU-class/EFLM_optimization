@@ -4,11 +4,11 @@ function [result,folder]=run_stage1_optimization(overrides)
 if nargin<1
     overrides=struct;
     % Each basic parameter is [lower, upper, initial].
-    overrides.vx0 = [3.0, 10.0, 4.0];         % initial horizontal speed [m/s]
-    overrides.thetaL = deg2rad([35,65,50]);   % initial leg angle [rad]
+    overrides.vx0 = [3.0, 7.0, 4.0];          % initial horizontal speed [m/s]
+    overrides.thetaL = deg2rad([32,50,50]);   % initial leg angle [rad]
     overrides.r0 = [0.24,0.33,0.30];          % initial leg length [m]
-    overrides.stanceTime = [0.05,0.25,0.15];  % independent stance time [s]
-    overrides.duty = [0.3,0.6,0.5];           % D = T_st / T
+    overrides.stanceTime = [0.05,0.18,0.15];  % independent stance time [s]
+    overrides.duty = [0.10,0.50,0.50];        % D = T_st / T
     overrides.minGaitDuration = 0.25;        % minimum T_st + T_fl [s]
 
     % Both axes use the same basis and zero endpoint forces.

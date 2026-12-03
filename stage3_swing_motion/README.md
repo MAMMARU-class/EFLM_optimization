@@ -12,9 +12,9 @@ selects the periodic gait. Each stage2 flight is generated, followed by one
 periodic flight. Outputs are separate MAT/CSV files and a combined result.mat.
 Inspect `result.valid` and each swing's maxViolation before using the guesses.
 
-Defaults: 12 cubic open-uniform B-spline controls per coordinate, 401 optimization
-nodes, 1201 verification nodes, minimum foot height 0 m, footMass 1 kg, weights
-[1 1 1]. These settings are available in the overrides structure. All three
+Defaults: 12 cubic open-uniform B-spline controls per coordinate, 121 broad
+nodes, 1201 narrow and verification nodes, minimum foot height 0 m, footMass
+1 kg, and weights [0 0 1]. These settings are available in the overrides structure. All three
 weights are dimensionless. No multibody dynamics or impact solve is performed.
 
 Coordinates are actual hip-to-contact distance l and angle theta measured from
@@ -50,7 +50,9 @@ H_ref=m*L^2/t_ref. The objective is the integral over dt/t_ref of:
   + w2 * sum((tau/tau_ref).^2)
   + w3 * (m*l^2*theta_dot/H_ref)^2
 
-The angular momentum term is relative to the hip in this point-mass model.
+The default objective minimizes only the foot's angular momentum about the hip
+in this point-mass model. Shortening the leg lowers this term at a given angular
+speed. Set weights to [1 1 1] to also penalize joint acceleration and torque.
 It does not enforce whole-robot angular momentum conservation. Normalization
 makes the reference foot mass cancel from the objective, while exported torques
 remain proportional to it. Joint angle/speed limits, geometry closure, positive

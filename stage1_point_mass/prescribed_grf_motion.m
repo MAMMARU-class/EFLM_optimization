@@ -1,6 +1,7 @@
-function b=prescribed_grf_motion(a,p,n,cfg,positionOnly)
+function b=prescribed_grf_motion(a,p,n,cfg,positionOnly,includeForces)
 % Layout 4: independent stance time, shared x/z basis, actual Fx controls.
 if nargin<5, positionOnly=false; end
+if nargin<6, includeForces=false; end
 ix=cfg.index; v=a(1); angle=a(2); r0=a(3); Ts=a(4); D=a(5);
 Tf=Ts*(1/D-1); T=Ts/D;
 cx=[0;a(ix.fx)';0]; cz=[0;a(ix.fz)';0];
@@ -16,6 +17,10 @@ x=x0+v*t+Ts^2*op.J*cx/p.m;
 z=z0+vz0*t+Az*Ts^2*op.J*cz/p.m-p.g*t.^2/2;
 if positionOnly
  b=struct('x',x,'z',z);
+ if includeForces
+  b.Fx=op.B*cx;
+  b.Fz=Az*op.B*cz;
+ end
  return;
 end
 Fx=op.B*cx; Fz=Az*op.B*cz;

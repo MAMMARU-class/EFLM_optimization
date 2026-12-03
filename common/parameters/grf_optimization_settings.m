@@ -11,6 +11,7 @@ cfg.initial=[1 deg2rad(50) .30 .15 .5];
 cfg.minGaitDuration=.25; cfg.broadStarts=500000; cfg.localStarts=10000;
 cfg.minimumInteriorSpringDisplacement=0; % m; allow the preload stop throughout stance
 cfg.save_interval=2000; cfg.narrowNodes=1201; cfg.parallelWorkers=20;
+cfg.startMaxAttempts=10000;
 cfg.w1=5; cfg.w2=1; cfg.targetSpeed=4; cfg.targetCoT=.3;
 cfg.objectiveKind='speed_cot_tradeoff';
 cfg.model='stage1_point_mass';
@@ -39,7 +40,7 @@ cfg.objectiveKind=char(cfg.objectiveKind);
 if ~ismember(cfg.objectiveKind,{'speed_cot_targets','speed_cot_tradeoff','speed_target_min_cot','maximize_speed'})
  error('EFLM:ObjectiveKind','Unknown objectiveKind: %s',cfg.objectiveKind);
 end
-for name={'controlCount','broadStarts','localStarts','save_interval','nodes','narrowNodes','finalNodes','parallelWorkers'}
+for name={'controlCount','broadStarts','localStarts','save_interval','nodes','narrowNodes','finalNodes','parallelWorkers','startMaxAttempts'}
  validateattributes(cfg.(name{1}),{'numeric'},{'scalar','finite','integer','positive'});
 end
 assert(cfg.controlCount>=4 && min([cfg.nodes cfg.narrowNodes cfg.finalNodes])>=3,'Invalid discretization.');

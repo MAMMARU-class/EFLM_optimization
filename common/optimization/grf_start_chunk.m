@@ -1,4 +1,4 @@
-function points=grf_start_chunk(folder,label,chunk,total,cfg,problem)
+function points=grf_start_chunk(folder,label,chunk,total,cfg,problem,onGenerated)
 % Keep all large start-point data outside optimizer callback workspaces.
 first=(chunk-1)*cfg.save_interval+1;
 last=min(total,first+cfg.save_interval-1); count=last-first+1;
@@ -13,6 +13,7 @@ if isfile(path)
  if ~ismember(saved.total,allowedTotal) || saved.first~=first || size(points,1)~=count || size(points,2)~=nv
   error('EFLM:ResumeSettings','Start-point chunk does not match settings.');
  end
+ onGenerated(last);
  return;
 end
 legacy=fullfile(folder,[label '_starts.mat']);
@@ -33,7 +34,8 @@ else
  seed=mod(double(cfg.seed)+chunk-1+double(strcmp(label,'narrow'))*1000000000,2^32);
  stream=RandStream('mt19937ar','Seed',seed);
  if cfg.layoutVersion==4
-  points=grf_start_points(stream,count,cfg,problem,strcmp(label,'broad'),first==1);
+  points=grf_start_points(stream,count,cfg,problem,strcmp(label,'broad'),first==1,...
+   @(generated)onGenerated(first-1+generated));
  elseif strcmp(label,'broad')
   lo=cfg.lower; width=cfg.upper-lo;
   physical=lo+rand(stream,count,nv).*width;
@@ -51,6 +53,7 @@ else
 end
 temporary=[path '.tmp'];
 save(temporary,'points','first','total','-v7'); movefile(temporary,path,'f');
+onGenerated(last);
 end
 
 function convertLegacy(path,destination,label,winner,total,nv)

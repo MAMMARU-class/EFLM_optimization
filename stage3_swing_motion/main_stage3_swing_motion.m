@@ -2,7 +2,7 @@ function [result,folder]=main_stage3_swing_motion(overrides,root)
 cfg=struct('sourceFolder','','controlCount',12,'nodes',121,'narrowNodes',1201,'finalNodes',1201,...
  'broadStarts',5000,'localStarts',1000,'localRadius',.15,'seed',20261127,...
  'useParallel',true,'parallelWorkers',20,...
- 'footMass',1,'weights',[1 1 1],'minimumHeight',0,'maxIterations',300,...
+ 'footMass',1,'weights',[0 0 1],'minimumHeight',0,'maxIterations',300,...
  'maxEvaluations',20000,'constraintTolerance',1e-5);
 for f=fieldnames(overrides)'
  assert(isfield(cfg,f{1}),'Unknown stage3 option: %s',f{1}); cfg.(f{1})=overrides.(f{1});
@@ -11,7 +11,8 @@ assert(~isempty(cfg.sourceFolder),'Specify sourceFolder: a completed stage2 run 
 validateattributes(cfg.controlCount,{'numeric'},{'scalar','integer','>=',6});
 validateattributes(cfg.footMass,{'numeric'},{'scalar','positive','finite'});
 validateattributes(cfg.weights,{'numeric'},{'row','numel',3,'nonnegative','finite'});
-for name={'nodes','finalNodes'}, validateattributes(cfg.(name{1}),{'numeric'},{'scalar','integer','>=',7}); end
+for name={'nodes','narrowNodes','finalNodes'}, validateattributes(cfg.(name{1}),{'numeric'},{'scalar','integer','>=',7}); end
+for name={'broadStarts','localStarts'}, validateattributes(cfg.(name{1}),{'numeric'},{'scalar','integer','positive','finite'}); end
 s=load(fullfile(cfg.sourceFolder,'result.mat'),'result'); sequence=s.result;
 assert(sequence.valid,'Stage2 sequence must be feasible and complete.');
 t=load(fullfile(sequence.settings.targetFolder,'result.mat'),'result'); gait=t.result;
