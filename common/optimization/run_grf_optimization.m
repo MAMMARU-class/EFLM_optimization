@@ -17,6 +17,12 @@ if isempty(resumeFolder)
  copyfile(fullfile(root,'common'),fullfile(folder,'source','common'));
  copyfile(fullfile(root,'stage1_point_mass'),fullfile(folder,'source','stage1_point_mass'));
  copyfile(fullfile(root,'run_stage1_optimization.m'),fullfile(folder,'source','run_stage1_optimization.m'));
+ for asset={'info/link_mass_properties.csv','mujoco/parameters.json'}
+  relative=fullfile('model','leg_model',asset{1});
+  destination=fullfile(folder,'source',relative);
+  if ~isfolder(fileparts(destination)), mkdir(fileparts(destination)); end
+  copyfile(fullfile(root,relative),destination);
+ end
 else
  saved=load(fullfile(resumeFolder,'settings.mat'),'cfg','p'); cfg=saved.cfg; p=saved.p;
  if isfield(overrides,'broadStarts')

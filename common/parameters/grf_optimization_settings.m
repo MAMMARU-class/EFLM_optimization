@@ -12,7 +12,7 @@ cfg.minGaitDuration=.25; cfg.broadStarts=500000; cfg.localStarts=10000;
 cfg.minimumInteriorSpringDisplacement=0; % m; allow the preload stop throughout stance
 cfg.save_interval=2000; cfg.narrowNodes=1201; cfg.parallelWorkers=20;
 cfg.startMaxAttempts=10000;
-cfg.w1=5; cfg.w2=1; cfg.targetSpeed=4; cfg.targetCoT=.3;
+cfg.w1=5; cfg.w2=1; cfg.targetSpeed=6; cfg.targetCoT=.5;
 cfg.objectiveKind='speed_cot_tradeoff';
 cfg.model='stage1_point_mass';
 cfg.method='independent_stance_time_bspline';
