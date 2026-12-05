@@ -1,0 +1,27 @@
+{
+  "body_id": "shank",
+  "cad_name": "asm_shin_right",
+  "source_image": "../figs/shank_L2.png",
+  "coordinate_frame_note": "CAD-reported coordinates; transform to the knee joint B link frame before using COM coordinates in link_mass_properties.csv.",
+  "material": {},
+  "density_g_per_cm3": 3.068,
+  "mass_g": 129.376,
+  "surface_area_mm2": 40109.262,
+  "volume_mm3": 42162.524,
+  "center_of_mass_mm": {"x": 31.476, "y": -0.898, "z": 1.273},
+  "inertia_at_com_g_mm2": {
+    "xx": 18007.718, "yx": -6540.872, "yy": 283924.882,
+    "zx": -1284.191, "zy": -134.102, "zz": 288182.658
+  },
+  "inertia_at_global_origin_g_mm2": {
+    "xx": 18321.659, "yx": -2883.453, "yy": 412311.881,
+    "zx": -6467.188, "zy": 13.790, "zz": 416464.438
+  },
+  "principal_moments_at_com_g_mm2": {"i1": 17840.799, "i2": 284083.114, "i3": 288191.345},
+  "rotation_global_to_principal_deg": {"rx": -1.44, "ry": 0.24, "rz": -1.41},
+  "reported_relative_error_percent": {
+    "mass": 0.003922, "surface_area": 0.000334, "volume": 0.003922,
+    "center_of_mass": 0.003922, "inertia": 0.003922,
+    "principal_moments": 0.003922, "rotation": 0.003922
+  }
+}

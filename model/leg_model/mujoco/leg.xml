@@ -1,0 +1,142 @@
+<?xml version='1.0' encoding='utf-8'?>
+<mujoco model="EFLM fixed-base leg">
+  <compiler angle="radian" meshdir="visual_meshes" inertiafromgeom="false" />
+  <option timestep=".001" integrator="implicitfast" gravity="0 0 -9.81" />
+  <default>
+    <joint axis="0 1 0" damping=".03" />
+    <geom type="mesh" contype="0" conaffinity="0" rgba=".16 .16 .18 1" />
+    <site size=".003" rgba="1 .3 .1 1" />
+  </default>
+  <asset>
+    <texture name="bright_background" type="skybox" builtin="gradient" rgb1=".16 .18 .21" rgb2=".28 .30 .33" width="512" height="3072" />
+    <mesh name="body" file="body.stl" />
+    <mesh name="thigh_L1" file="thigh_L1.stl" />
+    <mesh name="shank_L2" file="shank_L2.stl" />
+    <mesh name="toe_L4" file="toe_L4.stl" />
+    <mesh name="spring_link_upper" file="spring_link_upper.stl" />
+    <mesh name="spring_link_lower" file="spring_link_lower.stl" />
+    <mesh name="toe_pad_sector" vertex="0.008 -0.0075 0 0.00796147781338 -0.0075 0.000784137122636 0.0125 -0.0075 0 0.0124398090834 -0.0075 0.00122521425412 0.008 0.0075 0 0.00796147781338 0.0075 0.000784137122636 0.0125 0.0075 0 0.0124398090834 0.0075 0.00122521425412" />
+  </asset>
+  <visual>
+    <headlight ambient=".30 .30 .30" diffuse=".40 .40 .40" specular=".12 .12 .12" />
+  </visual>
+  <worldbody>
+    <light pos="0 -1 1" dir="0 1 -1" diffuse=".4 .4 .4" specular=".15 .15 .15" />
+    <body name="body" pos="0 0 0">
+      <body name="body_cad" euler="0 0 3.14159265359">
+        <inertial pos="0.000884 0.001432 0.001023" mass="0.481115" fullinertia="0.000237727209 0.000476066461 0.000322732392 -3.319178e-06 -1.0339249e-05 -4.089022e-06" />
+        <geom mesh="body" rgba=".26 .26 .28 1" />
+      </body>
+      <site name="body_origin" pos="0 0 0" />
+      <body name="boom" pos="0 0 0">
+        <inertial pos="0 0 0" mass="0.4" diaginertia="0.00081 0.00162 0.00081" />
+        <geom name="boom_disk" type="cylinder" size="0.09 0.0025" quat="0.707106781187 0.707106781187 0 0" contype="0" conaffinity="0" rgba=".52 .57 .62 .35" />
+      </body>
+      <site name="O" pos="0 -0.0377 0" />
+      <body name="thigh" pos="0 -0.0377 0" euler="0 1.1344640138 0">
+        <inertial pos="0.024578 -0.014222 0.003297" mass="0.753942" fullinertia="0.000574585751 0.001810199988 0.001802405617 -0.000263327723 -4.1071134e-05 -3.8528883e-05" />
+        <joint name="hip" />
+        <geom mesh="thigh_L1" rgba=".26 .26 .28 1" />
+        <site name="A" pos="0.107 0 0" />
+        <body name="shank" pos="0.13 0 0" euler="0 1.2217304764 0">
+          <inertial pos="0.031476 -0.000898 0.001273" mass="0.12937600000000002" fullinertia="1.8007718e-05 0.000283924882 0.000288182658 -6.540872e-06 -1.284191e-06 -1.34102e-07" />
+          <joint name="knee" />
+          <geom mesh="shank_L2" />
+          <site name="B" />
+          <body name="toe" pos="0.14 0 0" euler="0 -1.2217304764 0">
+            <inertial pos="0.024164 -5e-05 -0.002675" mass="0.036148000000000007" fullinertia="1.221893e-06 4.3520774e-05 4.3853149e-05 -4.3422e-08 -9.78878e-07 4.728e-09" />
+            <joint name="ankle" />
+            <geom mesh="toe_L4" />
+            <site name="C" />
+            <site name="Y" pos="0.08 0 0" />
+            <site name="D" pos="-0.03 0 0" />
+            <geom name="toe_pad_00" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 0 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_01" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 0.0981747704247 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_02" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 0.196349540849 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_03" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 0.294524311274 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_04" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 0.392699081699 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_05" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 0.490873852123 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_06" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 0.589048622548 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_07" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 0.687223392973 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_08" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 0.785398163397 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_09" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 0.883572933822 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_10" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 0.981747704247 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_11" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 1.07992247467 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_12" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 1.1780972451 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_13" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 1.27627201552 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_14" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 1.37444678595 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_15" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 1.47262155637 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_16" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 1.57079632679 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_17" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 1.66897109722 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_18" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 1.76714586764 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_19" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 1.86532063807 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_20" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 1.96349540849 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_21" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 2.06167017892 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_22" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 2.15984494934 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_23" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 2.25801971977 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_24" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 2.35619449019 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_25" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 2.45436926062 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_26" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 2.55254403104 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_27" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 2.65071880147 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_28" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 2.74889357189 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_29" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 2.84706834232 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_30" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 2.94524311274 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_31" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 3.04341788317 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_32" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 3.14159265359 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_33" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 3.23976742401 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_34" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 3.33794219444 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_35" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 3.43611696486 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_36" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 3.53429173529 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_37" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 3.63246650571 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_38" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 3.73064127614 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_39" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 3.82881604656 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_40" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 3.92699081699 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_41" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 4.02516558741 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_42" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 4.12334035784 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_43" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 4.22151512826 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_44" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 4.31968989869 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_45" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 4.41786466911 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_46" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 4.51603943954 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_47" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 4.61421420996 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_48" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 4.71238898038 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_49" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 4.81056375081 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_50" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 4.90873852123 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_51" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 5.00691329166 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_52" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 5.10508806208 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_53" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 5.20326283251 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_54" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 5.30143760293 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_55" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 5.39961237336 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_56" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 5.49778714378 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_57" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 5.59596191421 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_58" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 5.69413668463 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_59" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 5.79231145506 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_60" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 5.89048622548 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_61" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 5.98866099591 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_62" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 6.08683576633 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <geom name="toe_pad_63" type="mesh" mesh="toe_pad_sector" pos="0.08 0 0" euler="0 6.18501053675 0" rgba="0.58 0.49 0.12 1" contype="1" conaffinity="1" friction="1 .005 .0001" />
+            <site name="toe_pad_tip" pos="0.0925 0 0" />
+          </body>
+        </body>
+        <body name="spring_upper" pos="0.107 0 0" euler="0 1.26949621134 0">
+          <joint name="spring_pivot" />
+          <inertial pos="0.067478 -8.7e-05 -0.001005" mass="0.084" fullinertia="8.216892e-06 0.000117534197 0.000121888451 -7.2833e-08 -4.38025e-06 9.231e-09" />
+          <geom mesh="spring_link_upper" pos="0 -0.0155 0" rgba=".75 .75 .78 1" />
+          <body name="spring_lower" pos="0.137762986753 0 0" euler="0 3.14159265359 0">
+            <joint name="spring_extension" type="slide" axis="-1 0 0" damping="1" armature="0.001" />
+            <inertial pos="0 0 0" mass="1e-6" diaginertia="1e-10 1e-10 1e-10" />
+            <geom mesh="spring_link_lower" rgba=".8 .8 .85 1" />
+            <site name="spring_D" />
+          </body>
+        </body>
+      </body>
+    </body>
+  </worldbody>
+  <equality>
+    <connect site1="spring_D" site2="D" solref=".005 1" />
+  </equality>
+  <actuator>
+    <motor name="hip_torque" joint="hip" gear="1" />
+    <motor name="knee_torque" joint="knee" gear="1" />
+    <motor name="ankle_torque" joint="ankle" gear="1" />
+  </actuator>
+</mujoco>

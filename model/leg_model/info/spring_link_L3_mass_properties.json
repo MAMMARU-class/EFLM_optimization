@@ -1,0 +1,27 @@
+{
+  "body_id": "spring_link",
+  "cad_name": "asm_gas_v3_metal_MIR",
+  "source_image": "../figs/spring_link_L3.png",
+  "coordinate_frame_note": "CAD-reported coordinates; transform to the proximal attachment A link frame before using COM coordinates in link_mass_properties.csv.",
+  "material": {},
+  "density_g_per_cm3": 5.537,
+  "mass_g": 84.000,
+  "surface_area_mm2": 23945.703,
+  "volume_mm3": 15171.575,
+  "center_of_mass_mm": {"x": 67.478, "y": 15.413, "z": -1.005},
+  "inertia_at_com_g_mm2": {
+    "xx": 8216.892, "yx": -72.833, "yy": 117534.197,
+    "zx": -4380.250, "zy": 9.231, "zz": 121888.451
+  },
+  "inertia_at_global_origin_g_mm2": {
+    "xx": 28255.878, "yx": -87433.940, "yy": 500093.846,
+    "zx": 1315.748, "zy": 1310.255, "zz": 524317.431
+  },
+  "principal_moments_at_com_g_mm2": {"i1": 8048.304, "i2": 117534.213, "i3": 122057.023},
+  "rotation_global_to_principal_deg": {"rx": 0.15, "ry": 2.20, "rz": -0.03},
+  "reported_relative_error_percent": {
+    "mass": 0.006392, "surface_area": 0.001017, "volume": 0.006392,
+    "center_of_mass": 0.006392, "inertia": 0.006392,
+    "principal_moments": 0.006392, "rotation": 0.006392
+  }
+}
