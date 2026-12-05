@@ -14,6 +14,12 @@ if isfield(cfg,'maximumFlightTime')
  r.constraintEnvelope=[r.constraintEnvelope;flightUpperBound];
  r.flightUpperBound=flightUpperBound;
 end
+if isfield(cfg,'maximumTakeoffLegLength')
+ r.takeoffLegLength=hypot(b.x(end),b.z(end));
+ violation=(r.takeoffLegLength-cfg.maximumTakeoffLegLength)/p.lengthScale;
+ r.constraints=[r.constraints;violation];
+ r.constraintEnvelope=[r.constraintEnvelope;violation];
+end
 terminal=[(b.flightZ(end)-cfg.target.z)/p.lengthScale;...
  (b.flightVx(end)-cfg.target.vx)/cfg.velocityScale;...
  (b.flightVz(end)-cfg.target.vz)/cfg.velocityScale];

@@ -3,13 +3,14 @@ function [cfg,p]=start_motion_settings(overrides,root)
 cfg.targetFolder=fullfile(root,'_logs','stage1_bspline','20261121_192626_715');
 cfg.initialLegLength=.27; cfg.velocityScale=1;
 cfg.deriveInitialHeight=true; cfg.r_ref=.27;
+cfg.maximumTakeoffLegLength=.30; % [m], applied to the first two jumps
 cfg.automaticTiming=true;
 cfg.jumpCount=2;
 cfg.stanceTime=[]; cfg.duty=[.3 .6 .5];
 cfg.broadStarts=300000; cfg.model='stage2_start_motion';
 cfg.motionFunction='prescribed_start_motion'; cfg.objectiveKind='cot_initial_leg_length';
 cfg.improvedStartGeneration=true;
-allowed={'r_ref','targetFolder','duty','jumpCount','controlCount','broadStarts','localStarts','save_interval',...
+allowed={'r_ref','maximumTakeoffLegLength','targetFolder','duty','jumpCount','controlCount','broadStarts','localStarts','save_interval',...
  'nodes','narrowNodes','finalNodes','useParallel','parallelWorkers','seed','localRadius',...
  'maxIterations','maxEvaluations','constraintTolerance','stepTolerance','video','evaluationSeconds','startMaxAttempts'};
 for name=fieldnames(overrides)'
@@ -22,6 +23,7 @@ for name={'duty'}
 end
 assert(cfg.duty(2)<1,'Duty must be below 1.');
 validateattributes(cfg.r_ref,{'numeric'},{'scalar','real','finite','positive'});
+validateattributes(cfg.maximumTakeoffLegLength,{'numeric'},{'scalar','real','finite','positive'});
 validateattributes(cfg.controlCount,{'numeric'},{'scalar','real','finite','integer','>=',4});
 validateattributes(cfg.jumpCount,{'numeric'},{'scalar','real','finite','integer','positive'});
 for name={'broadStarts','localStarts','save_interval','nodes','narrowNodes','finalNodes','parallelWorkers','startMaxAttempts'}

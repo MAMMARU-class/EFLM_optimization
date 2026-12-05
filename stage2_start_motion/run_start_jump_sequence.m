@@ -48,6 +48,9 @@ try
    initial.x=0; initial.z=cfg.r_ref; % Replaced analytically for every candidate.
   end
   stepCfg=cfg; stepCfg.jumpIndex=step; stepCfg.initialState=initial;
+  if step>2 && isfield(stepCfg,'maximumTakeoffLegLength')
+   stepCfg=rmfield(stepCfg,'maximumTakeoffLegLength');
+  end
   stepCfg.target=start_jump_target(cfg,step);
   if backward
    stepCfg.initialLegAngle=atan2(-target.xRelative,target.z)*(step-1)/cfg.jumpCount;

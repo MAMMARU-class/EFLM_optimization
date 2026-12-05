@@ -156,6 +156,7 @@ end
    r=struct('success',false,'objective',cfg.penalty+sum(x.^2),'maxViolation',Inf,...
     'constraintEnvelope',ones(channelCount+cfg.shapeConstraintCount+5,1),'equalityConstraints',ones(3,1));
    if isfield(cfg,'maximumFlightTime'), r.constraintEnvelope(end+1)=1; end
+   if isfield(cfg,'maximumTakeoffLegLength'), r.constraintEnvelope(end+1)=1; end
    if isfield(cfg,'deriveInitialHeight') && cfg.deriveInitialHeight
     r.equalityConstraints=ones(2,1);
    end
