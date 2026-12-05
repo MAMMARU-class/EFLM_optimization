@@ -18,4 +18,7 @@ for i=1:numel(result.swings)
  if isfile(legacyMat), movefile(legacyMat,fullfile(jumpFolder,'result.mat'),'f'); end
  if isfile(legacyCsv), movefile(legacyCsv,fullfile(jumpFolder,'swing.csv'),'f'); end
 end
+if result.valid && numel(result.swings)==numel(motions)
+ render_swing_sequence(folder);
+end
 end

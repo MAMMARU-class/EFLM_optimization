@@ -36,4 +36,5 @@ for i=1:numel(motions)
  save_swing_outputs(one,current,next,p,fullfile(folder,sprintf('jump_%03d',i)),label);
  fprintf('  max violation %.4g; valid %d\n',one.maxViolation,one.valid);
 end
+if result.valid, render_swing_sequence(folder); end
 end
