@@ -1,0 +1,47 @@
+{
+  "lengths_m": {
+    "thigh": 0.13,
+    "shank": 0.14,
+    "toe": 0.08,
+    "thigh_spring_x": 0.107,
+    "toe_spring_x": -0.03
+  },
+  "spring_upper_mesh_offset_m": [
+    0.0,
+    -0.0155,
+    0.0
+  ],
+  "body_cad_rotation_deg": [
+    0.0,
+    0.0,
+    180.0
+  ],
+  "hip_origin_in_body_m": [
+    0.0,
+    -0.0377,
+    0.0
+  ],
+  "boom": {
+    "radius_m": 0.09,
+    "mass_kg": 0.4,
+    "visual_thickness_m": 0.005
+  },
+  "toe_pad": {
+    "diameter_m": 0.025,
+    "inner_diameter_m": 0.016,
+    "width_m": 0.015,
+    "segments": 64,
+    "rgba": [
+      0.58,
+      0.49,
+      0.12,
+      1.0
+    ]
+  },
+  "angles_deg": {
+    "thigh": 65,
+    "shank": 135,
+    "toe": 65
+  },
+  "note": "Lengths follow robot_parameters.m and supplied CAD dimensions. Initial pose and split spring inertias remain approximate."
+}

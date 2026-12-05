@@ -1,0 +1,27 @@
+{
+  "body_id": "body",
+  "cad_name": "asm_hip_rollunit_right",
+  "source_image": "../figs/body.png",
+  "coordinate_frame_note": "CAD-reported coordinates; transform to the hip-joint O link frame before using COM coordinates in link_mass_properties.csv.",
+  "material": {},
+  "density_g_per_cm3": 2.925,
+  "mass_g": 481.115,
+  "surface_area_mm2": 82519.658,
+  "volume_mm3": 164462.336,
+  "center_of_mass_mm": {"x": 0.884, "y": 1.432, "z": 1.023},
+  "inertia_at_com_g_mm2": {
+    "xx": 237727.209, "yx": -3319.178, "yy": 476066.461,
+    "zx": -10339.249, "zy": -4089.022, "zz": 322732.392
+  },
+  "inertia_at_global_origin_g_mm2": {
+    "xx": 239217.844, "yx": -3928.342, "yy": 476946.242,
+    "zx": -10774.478, "zy": -4794.110, "zz": 324095.280
+  },
+  "principal_moments_at_com_g_mm2": {"i1": 236427.976, "i2": 476214.360, "i3": 323883.727},
+  "rotation_global_to_principal_deg": {"rx": 1.39, "ry": 6.89, "rz": -0.74},
+  "reported_relative_error_percent": {
+    "mass": 0.003371, "surface_area": 0.000858, "volume": 0.003371,
+    "center_of_mass": 0.003371, "inertia": 0.003371,
+    "principal_moments": 0.003371, "rotation": 0.003371
+  }
+}

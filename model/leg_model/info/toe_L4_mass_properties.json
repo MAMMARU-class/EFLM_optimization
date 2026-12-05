@@ -1,0 +1,27 @@
+{
+  "body_id": "toe",
+  "cad_name": "asm_foot_right",
+  "source_image": "../figs/toe_L4.png",
+  "coordinate_frame_note": "CAD-reported coordinates; transform to the distal joint C link frame before using COM coordinates in link_mass_properties.csv.",
+  "material": {},
+  "density_g_per_cm3": 3.768,
+  "mass_g": 36.148,
+  "surface_area_mm2": 15536.744,
+  "volume_mm3": 9592.551,
+  "center_of_mass_mm": {"x": 24.164, "y": -0.050, "z": -2.675},
+  "inertia_at_com_g_mm2": {
+    "xx": 1221.893, "yx": -43.422, "yy": 43520.774,
+    "zx": -978.878, "zy": 4.728, "zz": 43853.149
+  },
+  "inertia_at_global_origin_g_mm2": {
+    "xx": 1480.589, "yx": 0.199, "yy": 64885.930,
+    "zx": 1357.416, "zy": -0.100, "zz": 64959.789
+  },
+  "principal_moments_at_com_g_mm2": {"i1": 1199.384, "i2": 43520.726, "i3": 43875.706},
+  "rotation_global_to_principal_deg": {"rx": 0.92, "ry": 1.32, "rz": -0.04},
+  "reported_relative_error_percent": {
+    "mass": 0.004930, "surface_area": 0.000767, "volume": 0.004930,
+    "center_of_mass": 0.004930, "inertia": 0.004930,
+    "principal_moments": 0.004930, "rotation": 0.004930
+  }
+}

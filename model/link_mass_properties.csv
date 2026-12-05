@@ -1,6 +1,0 @@
-body_id,geometry_parameter,link_origin,local_x_direction,reference_configuration,mass_kg,com_x_m,com_z_m,inertia_yy_at_com_kg_m2
-body,,hip joint O,forward along body axis,body at zero pitch,,,,
-thigh,L1,hip joint O,O to knee joint B,rigid link,,,,
-shank,L2,knee joint B,B to distal joint C,rigid link,,,,
-toe,L4,distal joint C,C to ground contact Y,rigid link including spring attachment D,,,,
-spring_link,L3,proximal spring attachment A,A to distal spring attachment D,equivalent assembly at zero extension,,,,
