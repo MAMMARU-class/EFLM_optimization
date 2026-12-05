@@ -16,10 +16,9 @@ p.smax=.015;
 p.damping=0;
 p.frictionCoefficient=0.4; % Static foot-ground friction coefficient.
 
-% p.jointLower=deg2rad([55 16]);
-% p.jointUpper=deg2rad([155 144]);
+% Hip limits keep the 132 deg span of the original 30..162 deg setting.
 p.jointLower = deg2rad([10 16]);
-p.jointUpper = deg2rad([170 144]);
+p.jointUpper = deg2rad([142 144]);
 
 p.tauMax=9; 
 p.rpmConstant=155; 
