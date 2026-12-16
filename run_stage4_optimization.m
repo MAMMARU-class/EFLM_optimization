@@ -1,4 +1,4 @@
-﻿function [result,folder]=run_stage4_optimization(sourceFolder,maxIterations)
+function [result,folder]=run_stage4_optimization(sourceFolder,maxIterations)
 % Recover multibody feasibility before optimizing gait performance.
 root=fileparts(mfilename('fullpath'));
 if nargin<1 || isempty(sourceFolder)
@@ -7,7 +7,7 @@ end
 if nargin<2, maxIterations=50; end
 addpath(genpath(fullfile(root,'common')),fullfile(root,'stage1_point_mass'),fullfile(root,'stage4_1_multi_body_stance'));
 saved=load(fullfile(sourceFolder,'result.mat'),'result'); seed=saved.result;
-p=robot_parameters('multi_body'); cfg=seed.settings;
+p=robot_parameters('multi_body_merged_spring'); cfg=seed.settings;
 assert(cfg.layoutVersion==4 && seed.valid,'A feasible layout-4 seed is required.');
 cfg.objectiveKind='speed_cot_tradeoff'; cfg.targetSpeed=6; cfg.targetCoT=.5;
 cfg.w1=5; cfg.w2=1;

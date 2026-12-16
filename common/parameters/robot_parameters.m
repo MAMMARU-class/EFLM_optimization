@@ -1,7 +1,7 @@
 function p = robot_parameters(model)
 % Numeric values from sim_env_EFLM_old/parameters (SI, joint-side motors).
 if nargin<1, model='point_mass'; end
-model=validatestring(model,{'point_mass','multi_body'});
+model=validatestring(model,{'point_mass','multi_body','multi_body_merged_spring'});
 p.g=9.81; 
 
 
@@ -33,5 +33,5 @@ p.tnSlope=.0692308;
 
 p.leg=.290;
 p.lengthScale=(.25+.34)/2; % Fixed numerical normalization, not optimized r0.
-p=multibody_parameters(p,strcmp(model,'multi_body'));
+p=multibody_parameters(p,~strcmp(model,'point_mass'),strcmp(model,'multi_body_merged_spring'));
 end

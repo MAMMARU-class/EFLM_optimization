@@ -1,0 +1,546 @@
+function [result,folder]=run_stage4_swing_optimization(stanceFolder,maxIterations,jointRun,swingSeed,simplifiedCount,matchFootAcceleration,search)
+% Optimize alternating swing, optionally coupling stance and flight dynamics.
+root=fileparts(mfilename('fullpath'));
+if nargin<1 || isempty(stanceFolder)
+ stanceFolder=fullfile(root,'_logs','stage4_torque','20261215_144217_039');
+end
+if nargin<2, maxIterations=100; end
+if nargin<3, jointRun=false; end
+if nargin<4, swingSeed=[]; end
+if nargin<5, simplifiedCount=[]; end
+if nargin<6, matchFootAcceleration=true; end
+if nargin<7, search=[]; end
+addpath(genpath(fullfile(root,'common')),fullfile(root,'stage1_point_mass'),...
+ fullfile(root,'stage3_swing_motion'),fullfile(root,'stage4_1_multi_body_stance'));
+saved=load(fullfile(stanceFolder,'result.mat'),'result');
+stance=saved.result.final; fixed=saved.result.parameters;
+assert(saved.result.valid && isfield(fixed,'fixedSwing'),'Use a verified fixed-swing stance result.');
+if jointRun
+ assert(strcmp(saved.result.objectiveMode,'match_stage1_speed') && saved.result.referenceWeight==0,...
+  'Joint optimization requires the speed-matching stance objective.');
+end
+leg=robot_parameters('multi_body_merged_spring');
+assert(isfield(fixed,'springMassMergedIntoL2') && fixed.springMassMergedIntoL2,...
+ 'Regenerate Stage 4 with the merged spring mass model before Stage 5 or 6.');
+assert(max(abs(stance.spring([1,end],1)))<1e-5,...
+ 'Swing spring release requires both stance boundary displacements below 0.01 mm.');
+bodyMass=sum(leg.linkMass([1,6]));
+bodyFirstMoment=leg.linkCOM([1,6],:)'*leg.linkMass([1,6]);
+leg.linkMass([1,6])=0; leg.linkInertia([1,6])=0;
+Ts=stance.stanceTime; Tf=stance.flightTime; step=Ts+Tf; T=Ts+2*Tf;
+stanceSpring=spline(stance.time,stance.spring(:,1)');
+stanceSpringRate=derivativePP(stanceSpring);
+stanceSpringAcceleration=derivativePP(stanceSpringRate);
+assert(Tf>0,'Positive flight duration required.');
+endpoints=[numel(stance.time),1];
+footBoundary=zeros(6,2);
+hipBoundary=zeros(6,2);
+stepDistance=stance.speed*step;
+for i=1:2
+ j=endpoints(i); y=stance.state(j,1:12)';
+ [dy,~,~]=torque_dynamics_stage4(y,stance.tau(j,:),fixed);
+ [relative,velocity,acceleration]=unloadedSwingBoundary(y,dy);
+ xy=relative;
+ radius=norm(xy); radialRate=dot(xy,velocity)/radius;
+ angleRate=(-xy(2)*velocity(1)+xy(1)*velocity(2))/radius^2;
+ rows=(i-1)*3+(1:3);
+ hipBoundary(rows,:)=[y(1:2)'+[(i-1)*stepDistance,0];y(7:8)';dy(7:8)'];
+ footBoundary(rows,:)=[radius,atan2(xy(1),-xy(2));radialRate,angleRate;...
+  (dot(velocity,velocity)+dot(xy,acceleration)-radialRate^2)/radius,...
+  (-xy(2)*acceleration(1)+xy(1)*acceleration(2))/radius^2-2*radialRate*angleRate/radius];
+end
+flightMap=[1,0,0,0,0,0;0,1,0,0,0,0;0,0,2,0,0,0;...
+ ones(1,6);0:5;[0,0,2,6,12,20]];
+flightCoefficients=flightMap\(hipBoundary.*[1;Tf;Tf^2;1;Tf;Tf^2]);
+% Reuse the Stage 3 point-foot optimization with the Stage 4 boundary data.
+seedBody=struct('Tf',T,'t',stance.time,'x',stance.state(:,1),'z',stance.state(:,2),...
+ 'vx',stance.state(:,7),'vz',stance.state(:,8),'Fx',stance.force(:,1),'Fz',stance.force(:,2));
+seed=struct('body',seedBody,'s',zeros(size(stance.spring(:,1))));
+cfg=struct('controlCount',12,'nodes',81,'narrowNodes',141,'finalNodes',201,...
+ 'maxIterations',min(maxIterations,30),'maxEvaluations',2500,'constraintTolerance',1e-6,...
+ 'seed',1,'broadStarts',1,'localStarts',1,'useParallel',false,'localRadius',.1,...
+ 'minimumHeight',0,'footMass',sum(leg.linkMass),'weights',[0,0,1],...
+ 'boundary',footBoundary,'hipTrajectory',@hipSeed);
+if ~isempty(simplifiedCount)
+ cfg.controlCount=simplifiedCount;
+ cfg.geometryOnly=true;
+ cfg.narrowNodes=601;
+ cfg.finalNodes=1201;
+ cfg.maxIterations=maxIterations;
+ cfg.maxEvaluations=10000;
+ if isstruct(search)
+  cfg.geometryMultiStart=true;
+  defaults=struct('broadStarts',10000,'localStarts',2000,'localRadius',.15,...
+   'nodes',121,'narrowNodes',1201,'seed',20261127,'useParallel',true,'parallelWorkers',20,...
+   'initialSwingFolder','');
+  for name=fieldnames(search)'
+   assert(isfield(defaults,name{1}),'Unknown Stage 5 search option: %s',name{1});
+   defaults.(name{1})=search.(name{1});
+  end
+  for name=fieldnames(defaults)'
+   cfg.(name{1})=defaults.(name{1});
+  end
+  for name={'broadStarts','localStarts','nodes','narrowNodes','parallelWorkers'}
+   validateattributes(cfg.(name{1}),{'numeric'},{'scalar','integer','positive','finite'});
+  end
+  if ~isempty(cfg.initialSwingFolder)
+   prior=load(fullfile(cfg.initialSwingFolder,'result.mat'),'result');
+   assert(prior.result.simplified.valid && prior.result.controlCount==simplifiedCount,...
+    'The initial swing must be valid and have the requested control count.');
+   cfg.initialControls=prior.result.simplified.controls;
+  end
+ end
+ prepare_optimization_pool(cfg);
+ simplified=optimize_swing_guess(seed,seed,fixed,cfg);
+ result=struct('stage',5,'stanceFolder',stanceFolder,'controlCount',simplifiedCount,...
+  'simplified',simplified,'searchSettings',rmfield(cfg,'hipTrajectory'));
+ folder=fullfile(root,'_logs','stage5_swing',char(datetime('now','Format','yyyyMMdd_HHmmss_SSS')));
+ mkdir(folder);
+ save(fullfile(folder,'result.mat'),'result');
+ writetable(table(simplified.t,simplified.l,simplified.theta,simplified.foot(:,1),simplified.foot(:,2),...
+  simplified.q(:,1),simplified.q(:,2),simplified.qd(:,1)*30/pi,simplified.qd(:,2)*30/pi,...
+  'VariableNames',{'time','legLength','legAngle','footX','footZ','hipAngle','kneeAngle','hipRPM','kneeRPM'}),...
+  fullfile(folder,'trajectory.csv'));
+ fprintf('Simplified swing: %s, valid %d, max geometry residual %.9g, peak RPM %s\n',...
+  folder,simplified.valid,simplified.maxViolation,mat2str(max(abs(simplified.qd),[],1)*30/pi,6));
+ return
+end
+if isempty(swingSeed)
+ simplified=optimize_swing_guess(seed,seed,fixed,cfg);
+else
+ simplified=swingSeed.simplified;
+end
+footCount=12; springCount=18;
+useStage5Basis=~isempty(swingSeed) && isfield(swingSeed,'controlCount') && ...
+ (~isfield(swingSeed,'footControls') || (isfield(swingSeed,'footSplineDegree') && swingSeed.footSplineDegree==3));
+if ~isempty(swingSeed)
+ if isfield(swingSeed,'footControls')
+  footCount=size(swingSeed.footControls,1);
+ elseif isfield(swingSeed,'controlCount')
+  footCount=swingSeed.controlCount;
+ end
+end
+footBoundaryRows=1:6;
+if ~matchFootAcceleration, footBoundaryRows=[1,2,4,5]; end
+[footBase,footFree]=boundarySpline(footCount,footBoundary,footBoundaryRows);
+% The unloaded swing spring is held at its nominal displacement.
+springBase=zeros(springCount,1); springFree=zeros(springCount,0);
+initialMesh=phaseSpline(footCount,simplified.t/T);
+if useStage5Basis
+ fit=footFree'*(simplified.controls-footBase);
+else
+ fit=(initialMesh.B*footFree)\([simplified.l,simplified.theta]-initialMesh.B*footBase);
+end
+initial=[fit(:);zeros(size(springFree,2),1)];
+if ~isempty(swingSeed) && isfield(swingSeed,'variables')
+ if isfield(swingSeed,'footControls') && ~jointRun
+  warmFoot=footFree'*(swingSeed.footControls-footBase);
+  initial=warmFoot(:);
+ else
+  initial=swingSeed.variables(1:numel(initial));
+ end
+end
+swingVariableCount=numel(initial);
+if jointRun
+ initial=[initial;zeros(18,1)];
+ if ~isempty(swingSeed) && swingSeed.jointOptimization, initial=swingSeed.variables; end
+end
+% Resolve the passive ankle at collocation nodes and audit between them.
+objectiveGrid=makeGrid(31);
+if jointRun && ~isempty(swingSeed) && swingSeed.jointOptimization
+ previous=swingSeed.trajectory;
+ extra=[];
+ for phase=1:3
+  indices=find(previous.phase==phase);
+  [~,order]=sort(max(previous.bounds(indices,:),[],2),'descend');
+  extra=[extra;indices(order(1:min(8,numel(order))))]; %#ok<AGROW>
+ end
+ referenceTime=previous.time(extra)*Ts/swingSeed.stanceTime;
+ pairs=unique([objectiveGrid.phase,objectiveGrid.time;previous.phase(extra),referenceTime],'rows');
+ objectiveGrid=prepare(pairs(:,2),pairs(:,1));
+end
+auditGrid=makeGrid(201);
+h=min(Ts,Tf)/1000;
+edgeTime=[0;h;2*h;T-2*h;T-h;T];
+edgeGrid=prepare(edgeTime,phaseAt(edgeTime));
+switchTime=[Tf;step];
+switchSamples=reshape((switchTime+[-2,-1,0,0,1,2]*h)',[],1);
+switchGrid=prepare(switchSamples,repelem([1;2;2;3],3));
+stanceEdgeGrid=prepare([Tf;Tf+h;Tf+2*h;step-2*h;step-h;step],2*ones(6,1));
+tauTarget=stance.tau(endpoints,:);
+tauRate=derivativePP(spline(stance.time,stance.tau'));
+rateTarget=ppval(tauRate,stance.time(endpoints))';
+options=optimoptions('fmincon','Algorithm','sqp','Display','iter',...
+ 'MaxIterations',maxIterations,'MaxFunctionEvaluations',10000,'ConstraintTolerance',1e-6);
+if maxIterations==0
+ recovered=initial; x=initial; cost=objective(x);
+ [c,e]=constraints(x);
+ slack=max([0;c;abs(e)]);
+ flag=0; solver=struct('message','Saved candidate evaluated without optimization.');
+elseif jointRun
+ % Restore dynamics and actuator limits before minimizing the gait cost.
+ lower=[-inf(swingVariableCount,1);-.4*ones(14,1);-.5*ones(4,1)];
+ upper=[inf(swingVariableCount,1); .4*ones(14,1); .5*ones(4,1)];
+ recoveryOptions=optimoptions('lsqnonlin','Display','iter','MaxIterations',maxIterations);
+ recovered=lsqnonlin(@recovery,initial,lower,upper,recoveryOptions);
+ [c,e]=constraints(recovered);
+ slack=max([0;c;abs(e)]);
+ % Use inequalities for the sampled residuals, which outnumber the controls.
+ % Dense validation still uses the original physical tolerances.
+ slack=max(slack,1e-6);
+ [x,cost,flag,solver]=fmincon(@objective,recovered,[],[],[],[],lower,upper,@restoredConstraints,options);
+else
+ recoveryOptions=optimoptions('lsqnonlin','Display','iter','MaxIterations',maxIterations);
+ recovered=lsqnonlin(@recovery,initial,[],[],recoveryOptions);
+ [c,e]=constraints(recovered);
+ slack=max([1e-6;c;abs(e)]);
+ [x,cost,flag,solver]=fmincon(@objective,recovered,[],[],[],[],[],[],@restoredConstraints,options);
+end
+[trajectory,equalities,maximum]=audit(x);
+[recoveredTrajectory,recoveredEqualities,recoveredMaximum]=audit(recovered);
+if recoveredMaximum>1e-5 && maximum>recoveredMaximum || recoveredMaximum<=1e-5 && maximum>1e-5
+ x=recovered; trajectory=recoveredTrajectory; equalities=recoveredEqualities;
+ maximum=recoveredMaximum; cost=objective(x);
+end
+[footControls,springControls,~,timeScale,distance]=decode(x);
+work=trapz(trajectory.time,trajectory.mechanicalPower);
+result=struct('stanceFolder',stanceFolder,'simplified',simplified,'trajectory',trajectory,...
+ 'variables',x,'footControls',footControls,'springControls',springControls,...
+ 'cost',cost,'exitflag',flag,'solver',solver,'maxViolation',maximum,'recoveredVariables',recovered,...
+ 'swingConstraintsSatisfied',maximum<=1e-5,...
+ 'normalizedTorqueContinuityResidual',equalities(end-15:end),...
+ 'peakPrescribedHipForceResidual',max(vecnorm(trajectory.forceResidual,2,2)),...
+ 'stanceTime',Ts*timeScale,'flightTime',Tf*timeScale,'swingTime',T*timeScale,...
+ 'momentWeight',100,'momentNormalization',fixed.tauMax,...
+ 'maxConstraintSlackUsed',slack,'peakBodyMoment',max(abs(trajectory.moment)),...
+ 'speed',distance/(step*timeScale),'cot',work/(fixed.m*fixed.g*distance),'jointOptimization',jointRun,...
+ 'normalizedTorqueJump',equalities(end-15:end-12),...
+ 'normalizedTorqueRateJump',equalities(end-11:end-8));
+result.controlCount=footCount;
+result.footSplineDegree=4-double(useStage5Basis);
+result.matchFootAcceleration=matchFootAcceleration;
+result.initialFootControls=footBase+footFree*fit;
+category='stage6_swing';
+if jointRun, category='stage4_joint'; end
+folder=fullfile(root,'_logs',category,char(datetime('now','Format','yyyyMMdd_HHmmss_SSS')));
+mkdir(folder);
+save(fullfile(folder,'result.mat'),'result');
+writetable(table(trajectory.time,trajectory.phase,trajectory.foot(:,1),trajectory.foot(:,2),...
+ trajectory.state(:,4),trajectory.state(:,5),trajectory.state(:,6),...
+ trajectory.state(:,10),trajectory.state(:,11),trajectory.state(:,12),...
+ trajectory.torque(:,1),trajectory.torque(:,2),trajectory.moment,...
+ trajectory.stanceTorque(:,1),trajectory.stanceTorque(:,2),trajectory.reaction(:,1),trajectory.reaction(:,2),...
+ trajectory.stancePassive,...
+ trajectory.forceResidual(:,1),trajectory.forceResidual(:,2),...
+ 'VariableNames',{'time','phase','relativeFootX','relativeFootZ','hipAngle','kneeAngle','ankleAngle',...
+ 'hipRate','kneeRate','ankleRate','hipTorque','kneeTorque',...
+ 'bodyMoment','stanceHipTorque','stanceKneeTorque','reactionX','reactionZ',...
+ 'stancePassiveAnkleResidual','hipForceResidualX','hipForceResidualZ'}),fullfile(folder,'trajectory.csv'));
+fprintf('Result: %s, speed %.6g, maximum sampled normalized violation %.6g\n',folder,result.speed,maximum);
+
+ function residual=recovery(y)
+  [c,e,r]=constraints(y);
+  residual=[max(c,0);max(r.bounds(:),0)/sqrt(size(r.bounds,1));e];
+  % The swing spring link is rigid, so there is no swing spring equation.
+ end
+ function [r,e,violation]=audit(y)
+  r=evaluate(y,auditGrid);
+  [c,e]=constraints(y);
+  violation=max([0;c;r.bounds(:);abs(e)]);
+  if jointRun
+   flight=r.phase~=2;
+   violation=max([violation;reshape(abs(r.forceResidual(flight,:)),[],1)/(fixed.m*fixed.g);...
+    abs(r.stancePassive)/fixed.tauMax]);
+  end
+ end
+ function [c,e]=restoredConstraints(y)
+  [c,e]=constraints(y);
+  c=[c;e;-e]-slack;
+  e=[];
+ end
+ function [coeff,spring,correction,scale,distance]=decode(y)
+  correction=zeros(18,1); scale=1; distance=stepDistance;
+  base=footBase;
+  if jointRun
+   correction=y(swingVariableCount+1:end);
+   scale=exp(correction(18));
+   distance=stepDistance+fixed.lengthScale*correction(14);
+   [offset,dOffset,ddOffset]=hipCorrection([0;T],correction,distance);
+   limits=footBoundary;
+   for side=1:2
+    rows=(side-1)*3+(1:3);
+    b=footBoundary(rows,:);
+    er=[sin(b(1,2)),-cos(b(1,2))]; et=[cos(b(1,2)),sin(b(1,2))];
+    xy=b(1,1)*er-offset(side,:)+[2*(side-1)*(distance-stepDistance),0];
+    velocity=b(2,1)*er+b(1,1)*b(2,2)*et-dOffset(side,:);
+    acceleration=(b(3,1)-b(1,1)*b(2,2)^2)*er+...
+     (2*b(2,1)*b(2,2)+b(1,1)*b(3,2))*et-ddOffset(side,:);
+    radius=max(hypot(xy(1),xy(2)),1e-6);
+    radialRate=dot(xy,velocity)/radius;
+    angleRate=(-xy(2)*velocity(1)+xy(1)*velocity(2))/radius^2;
+    limits(rows,:)=[radius,atan2(xy(1),-xy(2));radialRate,angleRate;...
+     (dot(velocity,velocity)+dot(xy,acceleration)-radialRate^2)/radius,...
+     (-xy(2)*acceleration(1)+xy(1)*acceleration(2))/radius^2-2*radialRate*angleRate/radius];
+   end
+   base=boundarySpline(footCount,limits,footBoundaryRows);
+  end
+  coeff=base+footFree*reshape(y(1:numel(fit)),[],2);
+  spring=springBase+springFree*y(numel(fit)+1:swingVariableCount);
+ end
+ function [offset,velocity,acceleration]=hipCorrection(t,dofs,distance)
+  frequency=(1:3)*2*pi/step;
+  angle=(t-Tf)*frequency;
+  coefficients=reshape(dofs(1:12),6,2)*.01;
+  offset=[cos(angle),sin(angle)]*coefficients+...
+   [(distance-stepDistance)*(t+Ts)/step,ones(size(t))*.1*dofs(13)];
+  velocity=[-sin(angle).*frequency,cos(angle).*frequency]*coefficients+...
+   repmat([(distance-stepDistance)/step,0],numel(t),1);
+  acceleration=-[cos(angle).*frequency.^2,sin(angle).*frequency.^2]*coefficients;
+ end
+
+ function value=objective(y)
+  r=evaluate(y,objectiveGrid);
+  momentWeight=1-.5*(r.phase~=2); % Both flight windows represent the same step phase.
+  if jointRun
+   [~,~,~,scale,dist]=decode(y);
+   speed=dist/(step*scale);
+   target=saved.result.settings.targetSpeed;
+   value=((speed-target)/target)^2+100*trapz(r.time,momentWeight.*(r.moment/fixed.tauMax).^2)/(step*scale);
+   return
+  end
+  density=(100*momentWeight.*r.moment.^2+sum(r.torque.^2,2))/fixed.tauMax^2;
+  value=trapz(r.time,density)/step;
+ end
+ function [c,e,r]=constraints(y)
+  r=evaluate(y,objectiveGrid);
+  c=max(r.bounds,[],1)';
+  edge=evaluate(y,edgeGrid);
+  join=evaluate(y,switchGrid);
+  rate=[[-3,4,-1]*edge.torque(1:3,:);[1,-4,3]*edge.torque(4:6,:)]/(2*h);
+  before=join.torque([3,9],:); after=join.torque([4,10],:);
+  rateBefore=[1,-4,3]*join.torque(1:3,:); rateBefore(2,:)=[1,-4,3]*join.torque(7:9,:);
+  rateAfter=[-3,4,-1]*join.torque(4:6,:); rateAfter(2,:)=[-3,4,-1]*join.torque(10:12,:);
+  e=[reshape(edge.torque([1,6],:)-tauTarget,[],1);...
+   T*reshape(rate-rateTarget,[],1);reshape(before-after,[],1);...
+   T*reshape((rateBefore-rateAfter)/(2*h),[],1)]/fixed.tauMax;
+  if jointRun
+   [~,~,~,scale]=decode(y);
+   stanceEdge=evaluate(y,stanceEdgeGrid);
+   stanceRate=[[1,-4,3]*stanceEdge.stanceTorque(4:6,:);...
+    [-3,4,-1]*stanceEdge.stanceTorque(1:3,:)]/(2*h);
+   e(end-15:end-12)=reshape(edge.torque([1,6],:)-stanceEdge.stanceTorque([6,1],:),[],1)/fixed.tauMax;
+   e(end-11:end-8)=T*reshape(rate-stanceRate,[],1)/fixed.tauMax;
+   flight=r.phase~=2;
+   forceScale=fixed.m*fixed.g;
+   e=[r.stancePassive(~flight)/fixed.tauMax;...
+    reshape(r.forceResidual(flight,:)/forceScale,[],1);...
+    reshape(stanceEdge.reaction([1,6],:)/forceScale,[],1);e(end-15:end)];
+   c=[c;(.05-step*scale)/step];
+  end
+ end
+ function r=evaluate(y,grid)
+  [coeff,spring,correction,scale,distance]=decode(y);
+  [offset,offsetV,offsetA]=hipCorrection(grid.time,correction,distance);
+  hip=grid.hip+offset;
+  hv=(grid.velocity+offsetV)/scale;
+  ha=(grid.acceleration+offsetA)/scale^2;
+  [q,v,a,foot,gap]=legMotion(grid.foot,grid.spring,coeff,spring,hip,hv,ha,scale);
+  [force,torque]=inverse(q,v,a,true);
+  moment=force(:,3)+grid.support(:,3);
+  forceResidual=force(:,1:2)+grid.support(:,1:2);
+  flight=grid.phase~=2;
+  if any(flight)
+   [otherQ,otherV,otherA]=legMotion(grid.otherFoot,grid.otherSpring,coeff,spring,...
+    hip(flight,:),hv(flight,:),ha(flight,:),scale);
+   other=inverse(otherQ,otherV,otherA,true);
+   moment(flight)=moment(flight)+other(:,3);
+   forceResidual(flight,:)=forceResidual(flight,:)+other(:,1:2);
+  end
+  [lo,hi,rpm]=motor_envelope(v(:,4:5),fixed);
+  displacement=grid.spring.B*spring;
+  bounds=[(q(:,4:5)-fixed.jointUpper),(fixed.jointLower-q(:,4:5)),...
+   (torque-hi)/fixed.tauMax,(lo-torque)/fixed.tauMax,abs(rpm)/fixed.rpmLimit-1,...
+   -(foot(:,2)+hip(:,2))/fixed.lengthScale,gap/fixed.lengthScale,...
+   (displacement-fixed.smax)/fixed.smax,(-.001-displacement)/fixed.smax];
+  stanceTorque=zeros(size(torque)); stancePassive=zeros(size(torque,1),1); reaction=zeros(size(torque));
+  mechanicalPower=sum(abs(torque.*v(:,4:5)),2);
+  if jointRun
+   middle=~flight;
+   bodyAcceleration=ha+[0,fixed.g];
+   bodyForce=bodyMass*bodyAcceleration;
+   bodyMoment=bodyAcceleration*[bodyFirstMoment(2);-bodyFirstMoment(1)];
+   moment(flight)=moment(flight)-grid.support(flight,3)+bodyMoment(flight);
+   forceResidual(flight,:)=forceResidual(flight,:)-grid.support(flight,1:2)+bodyForce(flight,:);
+   if any(middle)
+    u=(grid.time(middle)-Tf)/Ts;
+    local=grid.time(middle)-Tf;
+    nominalSpring=reshape(ppval(stanceSpring,local),[],1);
+    sd=reshape(ppval(stanceSpringRate,local),[],1);
+    sdd=reshape(ppval(stanceSpringAcceleration,local),[],1);
+    amplitudes=.01*correction(15:17);
+    shape=stage4_spring_mesh(9,u,3);
+    s=nominalSpring+shape.B(:,4:6)*amplitudes;
+    sd=(sd+shape.D(:,4:6)*amplitudes/Ts)/scale;
+    sdd=(sdd+shape.A(:,4:6)*amplitudes/Ts^2)/scale^2;
+    toe=stance.toe(1,:)+[distance,0];
+    [qs,vs,as,gapStance]=solveLeg(toe-hip(middle,:),-hv(middle,:),-ha(middle,:),...
+     s,sd,sdd,hip(middle,:),hv(middle,:),ha(middle,:));
+    [support,ts,ps,toeMap]=inverse(qs,vs,as,false);
+    grf=force(middle,1:2)+support(:,1:2)+bodyForce(middle,:);
+    contact=zeros(size(qs));
+    for k=1:size(qs,1), contact(k,:)=(toeMap(:,:,k)'*grf(k,:)')'; end
+    stanceTorque(middle,:)=ts-contact(:,4:5);
+    mechanicalPower(middle)=mechanicalPower(middle)+sum(abs(stanceTorque(middle,:).*vs(:,4:5)),2);
+    stancePassive(middle)=ps-contact(:,6);
+    reaction(middle,:)=grf;
+    moment(middle)=force(middle,3)+support(:,3)+bodyMoment(middle)-contact(:,3);
+    forceResidual(middle,:)=0;
+    [sl,sh,srpm]=motor_envelope(vs(:,4:5),fixed);
+    contactBounds=[qs(:,4:5)-fixed.jointUpper,fixed.jointLower-qs(:,4:5),...
+     (stanceTorque(middle,:)-sh)/fixed.tauMax,(sl-stanceTorque(middle,:))/fixed.tauMax,...
+     abs(srpm)/fixed.rpmLimit-1,(s-fixed.smax)/fixed.smax,(-.001-s)/fixed.smax,...
+     gapStance/fixed.lengthScale,-grf(:,2)/(fixed.m*fixed.g),...
+     (abs(grf(:,1))-fixed.frictionCoefficient*grf(:,2))/(fixed.m*fixed.g)];
+   else
+    contactBounds=zeros(0,15);
+   end
+   stanceBounds=zeros(numel(grid.time),size(contactBounds,2));
+   stanceBounds(middle,:)=contactBounds;
+   bounds=[bounds,stanceBounds];
+  end
+  r=struct('time',grid.time*scale,'phase',grid.phase,'foot',foot,'torque',torque,...
+   'state',[q,v],'acceleration',a,...
+   'stanceTorque',stanceTorque,'stancePassive',stancePassive,'reaction',reaction,...
+   'mechanicalPower',mechanicalPower,...
+   'moment',moment,'bounds',bounds,'forceResidual',forceResidual);
+ end
+ function [q,v,a,foot,gap]=legMotion(f,s,c,b,hip,hv,ha,scale)
+  duration=T*scale;
+  polar=f.B*c; d=f.D*c/duration; dd=f.A*c/duration^2;
+  er=[sin(polar(:,2)),-cos(polar(:,2))]; et=[cos(polar(:,2)),sin(polar(:,2))];
+  foot=polar(:,1).*er;
+  fd=d(:,1).*er+polar(:,1).*d(:,2).*et;
+  fdd=(dd(:,1)-polar(:,1).*d(:,2).^2).*er+(2*d(:,1).*d(:,2)+polar(:,1).*dd(:,2)).*et;
+  spring=s.B*b; sd=s.D*b/duration; sdd=s.A*b/duration^2;
+  [q,v,a,gap]=solveLeg(foot,fd,fdd,spring,sd,sdd,hip,hv,ha);
+  gap=gap+max(0,-polar(:,1));
+ end
+ function [q,v,a,gap]=solveLeg(foot,fd,fdd,spring,sd,sdd,hip,hv,ha)
+  radiusRequested=hypot(foot(:,1),foot(:,2));
+  angle=atan2(foot(:,1),-foot(:,2));
+  safeSpring=max(-.002,min(fixed.smax+.002,spring));
+  low=exact_polar_geometry(fixed.jointUpper(2)+zeros(size(spring)),safeSpring,leg);
+  high=exact_polar_geometry(fixed.jointLower(2)+zeros(size(spring)),safeSpring,leg);
+  radius=min(high.R,max(low.R,radiusRequested));
+  k=repmat((fixed.jointLower(2)+fixed.jointUpper(2))/2,size(radius));
+  for iteration=1:10
+   geo=exact_polar_geometry(k,safeSpring,leg);
+   k=min(fixed.jointUpper(2),max(fixed.jointLower(2),k-(geo.R-radius)./geo.Rk));
+  end
+  geo=exact_polar_geometry(k,safeSpring,leg);
+  gap=abs(geo.R-radiusRequested);
+  q=[hip,zeros(size(k)),pi/2-angle-geo.beta,k,geo.qa];
+  v=[hv,zeros(size(k)),zeros(numel(k),3)]; a=[ha,zeros(size(k)),zeros(numel(k),3)];
+  for j=1:numel(k)
+   [~,~,~,terms]=torque_dynamics_stage4([q(j,:)';v(j,:)'],[0;0],leg);
+   map=[terms.toeJacobian(:,4:6);terms.springJacobian(4:6)];
+   v(j,4:6)=(map\[fd(j,:)';sd(j)])';
+   [~,~,~,terms]=torque_dynamics_stage4([q(j,:)';v(j,:)'],[0;0],leg);
+   a(j,4:6)=(map\([fdd(j,:)';sdd(j)]-[terms.toeBias;terms.springBias]))';
+  end
+ end
+ function [base,tau,passive,toeMap]=inverse(q,v,a,locked)
+  if nargin<4, locked=false; end
+  generalized=zeros(size(q));
+  springMap=zeros(size(q,1),3);
+  toeMap=zeros(2,6,size(q,1));
+  for j=1:size(q,1)
+   [~,~,~,terms]=torque_dynamics_stage4([q(j,:)';v(j,:)'],[0;0],leg);
+   generalized(j,:)=(terms.mass*a(j,:)'+terms.bias-terms.passive)';
+   toeMap(:,:,j)=terms.toeJacobian;
+   springMap(j,:)=terms.springJacobian(4:6);
+  end
+  base=generalized(:,1:3); tau=generalized(:,4:5); passive=generalized(:,6);
+  if locked
+   axialLoad=passive./springMap(:,3);
+   tau=tau-springMap(:,1:2).*axialLoad;
+  end
+ end
+ function grid=makeGrid(n)
+  times=[linspace(0,Tf,n),linspace(Tf,step,n),linspace(step,T,n)]';
+  grid=prepare(times,repelem((1:3)',n));
+ end
+ function grid=prepare(t,phase)
+  [hip,hv,ha,support]=hipReference(t,phase);
+  flight=phase~=2; other=t(flight)+step*(2*(phase(flight)==1)-1);
+  grid=struct('time',t,'phase',phase,'hip',hip,'velocity',hv,'acceleration',ha,'support',support,...
+   'foot',phaseSpline(footCount,t/T),'spring',phaseSpline(springCount,t/T),...
+   'otherFoot',phaseSpline(footCount,other/T),'otherSpring',phaseSpline(springCount,other/T));
+ end
+ function phase=phaseAt(t)
+  phase=1+(t>=Tf)+(t>step);
+ end
+ function [hip,hv,ha]=hipSeed(t)
+  [hip,hv,ha]=hipReference(t,phaseAt(t));
+ end
+ function [hip,hv,ha,support]=hipReference(t,phase)
+  u=max(0,min(1,(t-step*(phase==3))/Tf));
+  hip=u.^(0:5)*flightCoefficients+[stepDistance*(phase==3),zeros(size(t))];
+  hv=(u.^(0:4).*(1:5))*flightCoefficients(2:6,:)/Tf;
+  ha=(u.^(0:3).*((2:5).*(1:4)))*flightCoefficients(3:6,:)/Tf^2;
+  effectiveAcceleration=ha+[0,fixed.g];
+  support=[bodyMass*effectiveAcceleration,effectiveAcceleration*[bodyFirstMoment(2);-bodyFirstMoment(1)]];
+  middle=find(phase==2);
+  if isempty(middle), return; end
+  local=max(0,min(Ts,t(middle)-Tf));
+  state=interp1(stance.time,stance.state(:,1:12),local,'spline');
+  tau=interp1(stance.time,stance.tau,local,'spline');
+  hip(middle,:)=state(:,1:2)+[stepDistance,0]; hv(middle,:)=state(:,7:8);
+  for k=1:numel(middle)
+   j=middle(k);
+   [dy,loads]=torque_dynamics_stage4(state(k,:)',tau(k,:),fixed);
+   ha(j,:)=dy(7:8)';
+   held=[hip(j,:),0,fixed.fixedSwing.angles,hv(j,:),zeros(1,4)];
+   heldForce=inverse(held(1:6),held(7:12),[ha(j,:),zeros(1,4)]);
+   support(j,:)=[0,0,loads(3)]-heldForce;
+  end
+ end
+ function [base,free]=boundarySpline(n,values,rows)
+  if nargin<3, rows=1:6; end
+  m=phaseSpline(n,[0;1]);
+  H=[m.B(1,:);m.D(1,:);m.A(1,:);m.B(2,:);m.D(2,:);m.A(2,:)];
+  scaled=values.*[1;T;T^2;1;T;T^2];
+  H=H(rows,:); base=H\scaled(rows,:); free=null(H);
+ end
+ function [xy,velocity,acceleration]=unloadedSwingBoundary(y,dy)
+  % Preserve active joint position, velocity and acceleration when releasing
+  % the small stance spring displacement at the phase boundary.
+  [toe,ankle]=eflm_geometry(y(4),y(5),0,leg);
+  q=[y(1:5);ankle]; v=[y(7:11);0]; a=[dy(7:11);0];
+  [~,~,~,terms]=torque_dynamics_stage4([q;v],[0;0],leg);
+  js=terms.springJacobian;
+  v(6)=-js(4:5)*v(4:5)/js(6);
+  [~,~,~,terms]=torque_dynamics_stage4([q;v],[0;0],leg);
+  a(6)=-(js(4:5)*a(4:5)+terms.springBias)/js(6);
+  xy=toe;
+  velocity=(terms.toeJacobian*v-y(7:8))';
+  acceleration=(terms.toeJacobian*a+terms.toeBias-dy(7:8))';
+ end
+ function mesh=phaseSpline(n,u)
+  if useStage5Basis && n==footCount
+   mesh=stage4_spring_mesh(n,u,3);
+   return
+  end
+  % Double phase knots retain C2 without imposing jerk continuity.
+  joins=[Tf,step]/T;
+  count=n-9;
+  interior=interp1(0:3,[0,joins,1],(1:count)*3/(count+1),'linear');
+  knots=[zeros(1,5),sort([interior,repelem(joins,2)]),ones(1,5)];
+  mesh=stage4_spring_mesh(n,u,4,knots);
+ end
+end
+
+function differentiated=derivativePP(pp)
+[breaks,coefficients,~,order,dimension]=unmkpp(pp);
+differentiated=mkpp(breaks,coefficients(:,1:end-1).*(order-1:-1:1),dimension);
+end
