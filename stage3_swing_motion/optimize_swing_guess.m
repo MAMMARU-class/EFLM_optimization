@@ -3,11 +3,23 @@ function out=optimize_swing_guess(from,to,p,cfg)
 % Spring displacement is interpolated between stance endpoints, not optimized.
 Tf=from.body.Tf; assert(Tf>0,'Positive flight duration required.');
 n=cfg.controlCount; u=linspace(0,1,cfg.nodes)';
+geometryOnly=isfield(cfg,'geometryOnly') && cfg.geometryOnly;
+geometryMultiStart=isfield(cfg,'geometryMultiStart') && cfg.geometryMultiStart;
 [B,D,A]=basis(n,u); [E,V,W]=basis(n,[0;1]);
 start=boundary(from,numel(from.body.t),p); finish=boundary(to,1,p);
+if isfield(cfg,'boundary'), start=cfg.boundary(1:3,:); finish=cfg.boundary(4:6,:); end
 H=[E(1,:);V(1,:)/Tf;W(1,:)/Tf^2;E(2,:);V(2,:)/Tf;W(2,:)/Tf^2];
 rhs=[start;finish];
+matchAcceleration=~isfield(cfg,'matchAcceleration') || cfg.matchAcceleration;
+if ~matchAcceleration
+ H=H([1 2 4 5],:); rhs=rhs([1 2 4 5],:);
+end
 C0=H\rhs; Z=null(H); % Boundary constraints hold for every optimization variable.
+if geometryMultiStart
+ fixedCount=2+double(matchAcceleration);
+ Z=zeros(n,n-2*fixedCount);
+ Z(fixedCount+1:n-fixedCount,:)=eye(size(Z,2));
+end
 reference=(1-u)*start(1,:)+u*finish(1,:);
 Y0=(B*Z)\(reference-B*C0);
 options=optimoptions('fmincon','Display','off','Algorithm','sqp',...
@@ -15,12 +27,61 @@ options=optimoptions('fmincon','Display','off','Algorithm','sqp',...
  'ConstraintTolerance',cfg.constraintTolerance);
 rng(cfg.seed);
 best=Y0(:); bestViolation=Inf; bestCost=Inf; flag=0; info=struct;
-for phase=1:2
+finalists=[];
+searchCounts=zeros(2,2);
+if geometryMultiStart && isfield(cfg,'initialControls')
+ assert(isequal(size(cfg.initialControls),[n,2]) && ...
+  max(abs(H*cfg.initialControls-rhs),[],'all')<=cfg.constraintTolerance,...
+  'The initial swing must match the requested stance endpoint conditions.');
+ initialCoordinates=Z'*(cfg.initialControls-C0);
+ best=initialCoordinates(:);
+ finalists=struct('y',best,'flag',flag,'solver',info);
+elseif geometryOnly && ~geometryMultiStart
+ fprintf('Swing initialization: fitting reachable leg length...\n');
+ drawnow;
+ u=linspace(0,1,cfg.narrowNodes)'; [B,D,A]=basis(n,u);
+ grid=prepareGrid(u);
+ radialMap=B*Z;
+ radialBase=B*C0(:,1);
+ % Fit the radial seed inside the mechanism's reachable interval first.
+ radius=(1-u)*start(1)+u*finish(1);
+ best(1:size(Z,2))=lsqlin(radialMap,radius-radialBase,...
+  [radialMap;-radialMap],[grid.high-radialBase;radialBase-grid.low],...
+  [],[],[],[],best(1:size(Z,2)),optimoptions('lsqlin','Display','off'));
+ fprintf('Swing initialization: restoring geometry constraints...\n');
+ drawnow;
+ initial=evaluate(C0+Z*reshape(best,[],2));
+ initializationOptions=optimoptions(options,'Display','iter');
+ [restored,~,flag,info]=fmincon(@(y)y(end),[best;max([0;initial.constraints])],...
+  [],[],[],[],[-inf(numel(best),1);0],[],@relaxedGeometry,initializationOptions);
+ best=restored(1:end-1);
+ if max(evaluateGeometry(best))<=cfg.constraintTolerance
+  [best,~,flag,info]=fmincon(@geometryCost,best,[],[],[],[],[],[],@geometryConstraints,options);
+ end
+end
+if ~geometryOnly || geometryMultiStart
+phaseCount=2;
+if cfg.localStarts==0, phaseCount=1; end
+for phase=1:phaseCount
+ phaseClock=tic;
  if phase==1, count=cfg.broadStarts; nodes=cfg.nodes;
  else, count=cfg.localStarts; nodes=cfg.narrowNodes; end
  u=linspace(0,1,nodes)'; [B,D,A]=basis(n,u);
  center=best;
  grid=prepareGrid(u);
+ lowerVariables=[]; upperVariables=[];
+ if geometryMultiStart
+  % Common reachable interval across spring motion gives a convex-hull bound.
+  lengthLower=max(grid.low); lengthUpper=min(grid.high);
+  assert(lengthLower<=lengthUpper,'No common reachable length interval for the prescribed spring motion.');
+  fixedRows=find(~any(Z,2));
+  assert(all(C0(fixedRows,1)>=lengthLower-1e-10 & C0(fixedRows,1)<=lengthUpper+1e-10),...
+   'Endpoint derivatives require length controls outside the common reachable interval.');
+  lowerVariables=[repmat(lengthLower,size(Z,2),1);-inf(size(Z,2),1)];
+  upperVariables=[repmat(lengthUpper,size(Z,2),1);inf(size(Z,2),1)];
+  center=max(lowerVariables,min(upperVariables,center));
+  fprintf('Length control bounds [m]: %.9g .. %.9g\n',lengthLower,lengthUpper);
+ end
  feasibleCount=0; lineLength=0;
  if phase==1, label='broad'; else, label='narrow'; end
  showProgress(0);
@@ -32,6 +93,12 @@ for phase=1:2
  spread=.25;
  if phase==2, spread=cfg.localRadius; end
  starts(:,2:end)=center+spread*scale.*randn(numel(center),count-1);
+ if geometryMultiStart
+  if phase==1
+   starts(1:size(Z,2),2:end)=lengthLower+(lengthUpper-lengthLower)*rand(size(Z,2),count-1);
+  end
+  starts=max(lowerVariables,min(upperVariables,starts));
+ end
  records=cell(count,1);
  workers=0; if cfg.useParallel, workers=cfg.parallelWorkers; end
  solveOne=@solveStart;
@@ -52,7 +119,18 @@ for phase=1:2
  end
  feasibleCount=sum(cellfun(@(r)r.feasible,records)); showProgress(count);
  fprintf('\n');
+ searchCounts(phase,:)=[count,feasibleCount];
+ if geometryMultiStart
+  validRecords=records(~cellfun(@(r)isempty(r.y),records));
+  scores=cellfun(@(r)[~r.feasible,double(~r.feasible)*r.violation,r.cost],validRecords,'UniformOutput',false);
+  [~,order]=sortrows(vertcat(scores{:}),[1,2,3]);
+  for index=order(1:min(16,numel(order)))'
+   record=validRecords{index};
+   finalists(end+1)=struct('y',record.y,'flag',record.flag,'solver',record.solver); %#ok<AGROW>
+  end
+ end
  bestViolation=Inf; bestCost=Inf;
+end
 end
 y=best;
 C=C0+Z*reshape(y,[],2);
@@ -61,6 +139,23 @@ if numel(u)~=cfg.finalNodes
  grid=prepareGrid(u);
 end
 out=evaluate(C); out.controls=C; out.exitflag=flag; out.solver=info;
+if geometryMultiStart
+ bestDenseViolation=Inf; bestDenseCost=Inf;
+ for i=1:numel(finalists)
+  controls=C0+Z*reshape(finalists(i).y,[],2);
+  checked=evaluate(controls);
+  violation=max([0;checked.constraints;reshape(abs(H*controls-rhs),[],1)]);
+  if (violation<=cfg.constraintTolerance && (bestDenseViolation>cfg.constraintTolerance || checked.cost<bestDenseCost)) || ...
+     (bestDenseViolation>cfg.constraintTolerance && violation<bestDenseViolation)
+   out=checked; out.controls=controls; out.exitflag=finalists(i).flag; out.solver=finalists(i).solver;
+   bestDenseViolation=violation; bestDenseCost=checked.cost;
+  end
+ end
+ C=out.controls;
+ out.searchCounts=array2table(searchCounts,'RowNames',{'broad','narrow'},...
+  'VariableNames',{'starts','feasibleOnSearchGrid'});
+ out.objectiveName='Stage 3 point-foot angular momentum squared';
+end
 out.boundaryResidual=H*C-rhs;
 out.maxViolation=max([0;out.constraints;abs(out.boundaryResidual(:))]);
 out.valid=isfinite(out.cost) && out.maxViolation<=cfg.constraintTolerance;
@@ -68,13 +163,28 @@ out.touchdownVelocityBefore=out.footVelocity(end,:);
 out.touchdownVelocityAfter=[0 0];
 out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive spring displacement';
 
+ function [c,e]=relaxedGeometry(y)
+  c=evaluateGeometry(y(1:end-1))-y(end); e=[];
+ end
+ function [c,e]=geometryConstraints(y)
+  c=evaluateGeometry(y); e=[];
+ end
+ function c=evaluateGeometry(y)
+  r=evaluate(C0+Z*reshape(y,[],2)); c=max(r.geometryResidual,[],1)';
+ end
+ function value=geometryCost(y)
+  controls=C0+Z*reshape(y,[],2);
+  curvature=A*controls./[p.lengthScale,1];
+  value=trapz(u,sum(curvature.^2,2));
+ end
+
  function record=solveStart(candidate)
   lastCandidate=[]; lastEvaluation=[];
   if isempty(candidate)
    solution=candidate; exitValue=0; solverInfo=struct;
    evaluated=evaluate(C0);
   else
-   [solution,~,exitValue,solverInfo]=fmincon(@trialObjective,candidate,[],[],[],[],[],[],@trialConstraints,options);
+   [solution,~,exitValue,solverInfo]=fmincon(@trialObjective,candidate,[],[],[],[],lowerVariables,upperVariables,@trialConstraints,options);
    evaluated=evaluateTrial(solution);
   end
   costValue=evaluated.cost; violationValue=max([0;evaluated.constraints]);
@@ -100,13 +210,15 @@ out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive
  end
  function receiveProgress(value)
   completedCount=completedCount+1; feasibleCount=feasibleCount+value;
-  if mod(completedCount,max(1,ceil(count/100)))==0, showProgress(completedCount); end
+  if completedCount==1 || mod(completedCount,max(1,ceil(count/100)))==0
+   showProgress(completedCount);
+  end
  end
  function showProgress(completed)
   filled=floor(20*completed/count);
-  line=sprintf('%s progress [%s%s] %3.0f%% | feasible %.1f%% (%d/%d)',...
+  line=sprintf('%s progress [%s%s] %3.0f%% | feasible %.1f%% (%d/%d) | finished %d/%d | %.0f s',...
    label,repmat('=',1,filled),repmat(' ',1,20-filled),...
-   100*completed/count,100*feasibleCount/max(1,completed),feasibleCount,completed);
+   100*completed/count,100*feasibleCount/max(1,completed),feasibleCount,completed,completed,count,toc(phaseClock));
   padding=max(0,lineLength-numel(line));
   fprintf('%s%s%s%s',repmat(char(8),1,lineLength),line,...
    repmat(' ',1,padding),repmat(char(8),1,padding));
@@ -119,6 +231,11 @@ out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive
   data.t=time; data.spring=spring;
   data.hip=[body.x(end)+body.vx(end)*time,body.z(end)+body.vz(end)*time-p.g*time.^2/2];
   data.hipv=[body.vx(end)+zeros(size(time)),body.vz(end)-p.g*time];
+  if isfield(cfg,'hipTrajectory')
+   [data.hip,data.hipv,data.hipa]=cfg.hipTrajectory(time);
+  else
+   data.hipa=repmat([0,-p.g],numel(time),1);
+  end
   [springValues,~,data.springIndex]=unique(spring);
   knee=linspace(p.jointLower(2),p.jointUpper(2),257);
   geometry=exact_polar_geometry(knee+zeros(size(springValues)),springValues+zeros(size(knee)),p);
@@ -159,18 +276,42 @@ out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive
   geo=exact_polar_geometry(k,spring,p); h=pi/2-th-geo.beta;
   q=[h k]; qd=[gradient(h,t),gradient(k,t)]; qdd=[gradient(qd(:,1),t),gradient(qd(:,2),t)];
   Jh=[rel(:,2),-rel(:,1)]; Jk=geo.Rk.*er-l.*geo.Bk.*et;
-  inertial=cfg.footMass*rela; % hip acceleration equals gravity, so gravity cancels.
+  inertial=cfg.footMass*(rela+grid.hipa+[0,p.g]);
   tau=[sum(Jh.*inertial,2),sum(Jk.*inertial,2)];
   L=p.lengthScale; timeRef=sqrt(L/p.g);
   terms=[sum((qdd*timeRef^2).^2,2),sum((tau/(cfg.footMass*p.g*L)).^2,2),...
    (l.^2.*td/(L^2/timeRef)).^2];
-  c=[reshape(q-p.jointUpper,[],1);reshape(p.jointLower-q,[],1);...
-   reshape(abs(qd)/(p.rpmLimit*2*pi/60)-1,[],1);...
-   (cfg.minimumHeight-hip(:,2)-rel(:,2))/L; (grid.low-l)/L; (l-grid.high)/L;...
-   (abs(geo.R-l)-1e-8)/L; abs(th)/(pi/2)-1];
+  geometry=[q-p.jointUpper,p.jointLower-q,(cfg.minimumHeight-hip(:,2)-rel(:,2))/L,...
+   (grid.low-l)/L,(l-grid.high)/L,(abs(geo.R-l)-1e-8)/L,abs(th)/(pi/2)-1];
+  speedConstraint=abs(qd)/(p.rpmLimit*2*pi/60)-1;
+  if geometryOnly && ~geometryMultiStart
+   c=geometry(:);
+  else
+   c=reshape([geometry(:,1:4),speedConstraint,geometry(:,5:end)],[],1);
+  end
+  if isfield(cfg,'multibodyLeg')
+   leg=cfg.multibodyLeg;
+   sd=gradient(spring,t); sdd=gradient(sd,t);
+   for j=1:numel(t)
+    pose=[hip(j,:),0,q(j,:),geo.qa(j)]';
+    velocity=[hipv(j,:),0,0,0,0]';
+    [~,~,~,terms]=torque_dynamics_stage4([pose;velocity],[0;0],leg);
+    map=[terms.toeJacobian(:,4:6);terms.springJacobian(4:6)];
+    velocity(4:6)=map\[relv(j,:)';sd(j)];
+    [~,~,~,terms]=torque_dynamics_stage4([pose;velocity],[0;0],leg);
+    acceleration=map\([rela(j,:)';sdd(j)]-[terms.toeBias;terms.springBias]);
+    generalized=terms.mass*[grid.hipa(j,:)';0;acceleration]+terms.bias-terms.passive;
+    springMap=terms.springJacobian(4:6);
+    tau(j,:)=generalized(4:5)'-springMap(1:2)*(generalized(6)/springMap(3));
+    qd(j,:)=velocity(4:5)';
+   end
+   [lower,upper,rpm]=motor_envelope(qd,p);
+   c=[c;reshape([(tau-upper)/p.tauMax,(lower-tau)/p.tauMax,abs(rpm)/p.rpmLimit-1],[],1)];
+  end
   r=struct('t',t,'l',l,'theta',th,'q',q,'qd',qd,'qdd',qdd,'tau',tau,...
    'foot',hip+rel,'footVelocity',hipv+relv,'springDisplacement',spring,...
-   'costTerms',trapz(t,terms)/timeRef,'cost',trapz(t,terms*cfg.weights')/timeRef,'constraints',c);
+   'costTerms',trapz(t,terms)/timeRef,'cost',trapz(t,terms*cfg.weights')/timeRef,'constraints',c,...
+   'geometryResidual',geometry,'speedResidual',speedConstraint);
  end
 end
 
