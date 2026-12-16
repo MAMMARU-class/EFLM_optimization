@@ -2,14 +2,24 @@ function result=optimize_grf_two_stage(p,tab,cfg,folder,finishBroadEarly)
 % Broad/narrow MultiStart in resumable chunks; dense polish remains unchanged.
 if nargin<5, finishBroadEarly=false; end
 lo=cfg.lower; width=cfg.upper-lo; nv=numel(lo); timer=tic;
+adaptive=isfield(cfg,'adaptiveSwing') && cfg.adaptiveSwing;
+swingReference=[]; swingWinner=[]; batchCandidates=[];
+if adaptive
+ swingReference=cfg.swingReference;
+ root=fileparts(fileparts(fileparts(mfilename('fullpath'))));
+ addpath(fullfile(root,'stage3_swing_motion'),fullfile(root,'stage4_1_multi_body_stance'));
+end
 cfg.broadNodes=cfg.nodes;
 cfg.flightEndpointsOnly=cfg.layoutVersion==4;
 if cfg.layoutVersion==4
- cfg.toeAngleStartTable=build_toe_angle_start_table(p);
+ springEnabled=~isfield(cfg,'springEnabled') || cfg.springEnabled;
+ cfg.toeAngleStartTable=build_toe_angle_start_table(p,springEnabled);
 end
 lastX=[]; lastR=[]; stage=0; completed=0; feasible=0;
+progressLabel='broad'; progressTotal=0;
 batchCompleted=0; batchFeasible=0; generated=0; lineLength=0;
-progressGuard=onCleanup(@finishProgress); %#ok<NASGU>
+skipped=0; batchSkipped=0;
+try
 if cfg.useParallel
  queue=parallel.pool.DataQueue; afterEach(queue,@receiveStart);
 else
@@ -70,16 +80,71 @@ elseif finishBroadEarly
 end
 problem=createOptimProblem('fmincon','x0',(cfg.initial-lo)./width,'objective',@objective,...
  'nonlcon',@constraints,'Aeq',Aeq,'beq',beq,'lb',zeros(1,nv),'ub',ones(1,nv),'options',options);
+if adaptive
+ timing=zeros(2,nv); timing(:,4:5)=[1 -1;-1 -1];
+ problem.Aineq=timing.*width;
+ problem.bineq=[-1e-8;-2*cfg.minGaitDuration]-timing*lo';
+end
 [xg,globalStats]=searchChunks('broad',cfg.broadStarts,problem,broadLimit);
 if isempty(xg), error('EFLM:NoSolution','No broad-stage solution found.'); end
+centers=xg;
+if ~isfield(cfg,'narrowCenterCount'), cfg.narrowCenterCount=1; end
+if cfg.layoutVersion==4 && ~isfield(cfg,'narrowStartRadius')
+ cfg.narrowStartRadius=min(0.03,cfg.localRadius);
+end
+if cfg.narrowCenterCount>1
+ planPath=fullfile(checkpoints,'narrow_plan.mat');
+ if isfile(planPath)
+  saved=load(planPath,'plan'); plan=saved.plan;
+  if plan.requested~=cfg.narrowCenterCount || plan.broadLimit~=broadLimit
+   error('EFLM:ResumeSettings','Saved narrow search plan differs from the requested plan.');
+  end
+ else
+  centers=selectNarrowCenters(xg);
+  plan=struct('centers',centers,'requested',cfg.narrowCenterCount,'broadLimit',broadLimit);
+  atomicSave(planPath,struct('plan',plan));
+ end
+ centers=plan.centers;
+end
+centerCount=size(centers,1);
+fprintf('Narrow: %d/%d non-overlapping boxes, %d starts per box (%d total).\n',...
+ centerCount,cfg.narrowCenterCount,cfg.localStarts,centerCount*cfg.localStarts);
 if isfield(cfg,'narrowNodes'), cfg.nodes=cfg.narrowNodes; end
 lastX=[]; lastR=[];
-localLo=max(0,xg-cfg.localRadius); localHi=min(1,xg+cfg.localRadius);
-problem.x0=xg; problem.lb=localLo; problem.ub=localHi;
-[xl,localStats]=searchChunks('narrow',cfg.localStarts,problem,cfg.localStarts);
-best=xg;
-if ~isempty(xl) && better(evaluate(xl),evaluate(xg)), best=xl; end
+localWinners=centers;
+for box=1:centerCount
+ label='narrow';
+ if cfg.narrowCenterCount>1, label=sprintf('narrow_box_%03d',box); end
+ if cfg.layoutVersion==4, label=sprintf('narrow_near_box_%03d',box); end
+ problem.x0=centers(box,:);
+ problem.lb=max(0,problem.x0-cfg.localRadius);
+ problem.ub=min(1,problem.x0+cfg.localRadius);
+ displayLabel=sprintf('narrow %d/%d',box,centerCount);
+ [xl,boxStats(box)]=searchChunks(label,cfg.localStarts,problem,cfg.localStarts,displayLabel); %#ok<AGROW>
+ if ~isempty(xl) && better(evaluate(xl),evaluate(problem.x0)), localWinners(box,:)=xl; end
+end
+localStats=struct;
+for name=fieldnames(boxStats)'
+ localStats.(name{1})=sum([boxStats.(name{1})]);
+end
+localStats.boxes=boxStats;
+localStats.centers=centers;
 stage=3; cfg.nodes=cfg.finalNodes; lastX=[]; lastR=[]; stageClock=tic;
+if adaptive
+ if isempty(swingWinner), error('EFLM:NoSolution','No stance candidate passed both swing models.'); end
+ incumbent=swingWinner.x;
+ incumbentDense=swingWinner.stance;
+ polish=struct('starts',0,'successfulStarts',0,'iterations',0,'functionEvaluations',0,'elapsed',0);
+else
+winningBox=1; best=localWinners(1,:); bestDense=evaluate(best);
+for box=2:centerCount
+ other=evaluate(localWinners(box,:));
+ if better(other,bestDense)
+  winningBox=box; best=localWinners(box,:); bestDense=other;
+ end
+end
+localLo=max(0,centers(winningBox,:)-cfg.localRadius);
+localHi=min(1,centers(winningBox,:)+cfg.localRadius);
 incumbent=best; dense=evaluate(best); incumbentDense=dense; active=[];
 safe=(cfg.initial-lo)./width; safeDense=evaluate(safe);
 if safeDense.success && safeDense.maxViolation<=cfg.constraintTolerance && better(safeDense,incumbentDense)
@@ -105,6 +170,7 @@ for pass=1:16
  if check.success && check.maxViolation<=cfg.constraintTolerance, break; end
 end
 polish.elapsed=toc(stageClock);
+end
 if ~incumbentDense.success
  error('EFLM:NoSolution','Dense evaluation failed: %s (%s)',...
   incumbentDense.errorMessage,incumbentDense.errorIdentifier);
@@ -123,84 +189,214 @@ if result.valid, result.status='feasible_within_sampled_constraints'; end
 result.stageStats=struct('global',globalStats,'local',localStats,'polish',polish);
 result.broadStoppedEarly=broadLimit<cfg.broadStarts;
 result.broadCompletedStarts=broadLimit;
+if adaptive, result.swing=swingWinner.swing; end
+catch failure
+ finishProgress();
+ rethrow(failure);
+end
 
- function [winner,stats]=searchChunks(label,total,baseProblem,searchLimit)
-  stage=1; if strcmp(label,'narrow'), stage=2; end
+ function centers=selectNarrowCenters(winner)
+  % Merge candidate pools across chunks. Older checkpoints retain only their winner.
+  candidates=winner; r=evaluate(winner); costs=r.objective;
+  for chunk=1:ceil(broadLimit/cfg.save_interval)
+   saved=load(fullfile(checkpoints,sprintf('broad_%05d.mat',chunk)),'record');
+   record=saved.record;
+   if isfield(record,'narrowCandidates')
+    candidates=[candidates;record.narrowCandidates]; %#ok<AGROW>
+    costs=[costs;record.narrowCandidateCosts]; %#ok<AGROW>
+   elseif ~isempty(record.x)
+    r=evaluate(record.x);
+    if r.success && r.maxViolation<=cfg.constraintTolerance
+     candidates(end+1,:)=record.x; costs(end+1,1)=r.objective; %#ok<AGROW>
+    end
+   end
+  end
+  [~,order]=sort(costs);
+  centers=zeros(0,nv); selectedLo=centers; selectedHi=centers;
+  for i=order(:)'
+   x=candidates(i,:); lower=max(0,x-cfg.localRadius); upper=min(1,x+cfg.localRadius);
+   if any(all(lower<=selectedHi & upper>=selectedLo,2)), continue; end
+   r=evaluate(x);
+   if ~r.success || r.maxViolation>cfg.constraintTolerance, continue; end
+   centers(end+1,:)=x; selectedLo(end+1,:)=lower; selectedHi(end+1,:)=upper; %#ok<AGROW>
+   if size(centers,1)==cfg.narrowCenterCount, break; end
+  end
+  if isempty(centers)
+   error('EFLM:NoSolution','No feasible broad candidate for narrow search.');
+  end
+ end
+
+ function [winner,stats]=searchChunks(label,total,baseProblem,searchLimit,displayLabel)
+  if nargin<5, displayLabel=label; end
+  if ~strcmp(label,'broad')
+   savedChunks=dir(fullfile(checkpoints,[label '_*.mat']));
+   for savedChunk=savedChunks'
+    if isempty(regexp(savedChunk.name,[ '^' label '_\d+\.mat$'],'once')), continue; end
+    savedChunkData=load(fullfile(savedChunk.folder,savedChunk.name),'record');
+    searchLimit=max(searchLimit,savedChunkData.record.last);
+   end
+  end
+  stage=1; if ~strcmp(label,'broad'), stage=2; end
+  progressLabel=displayLabel; progressTotal=searchLimit;
   completed=0; feasible=0; batchCompleted=0; batchFeasible=0; generated=0;
+  skipped=0; batchSkipped=0;
   winner=[]; winnerResult=[];
   elapsed=0; solverTotal=0; solverSuccess=0; solutions=0;
-  chunkSize=cfg.save_interval; chunks=ceil(searchLimit/chunkSize);
+  chunkSize=cfg.save_interval;
   if searchLimit<total
-   fprintf('%s: %d/%d completed starts, %d nodes\n',label,searchLimit,total,cfg.nodes);
+   fprintf('%s: %d/%d completed starts, %d nodes\n',displayLabel,searchLimit,total,cfg.nodes);
   else
-   fprintf('%s: %d starts, %d nodes\n',label,total,cfg.nodes);
+   fprintf('%s: %d starts, %d nodes\n',displayLabel,total,cfg.nodes);
   end
-  for chunk=1:chunks
-   first=(chunk-1)*chunkSize+1; last=min(chunk*chunkSize,total);
+  chunk=0;
+  while completed<searchLimit
+   chunk=chunk+1;
+   first=completed+1; last=min(first+chunkSize-1,total);
    path=fullfile(checkpoints,sprintf('%s_%05d.mat',label,chunk));
    if isfile(path)
     saved=load(path,'record'); record=saved.record;
     allowedTotal=total;
     if strcmp(label,'broad'), allowedTotal=[total checkpointBroadTotal]; end
-    if record.first~=first || record.last~=last || ~ismember(record.total,allowedTotal)
+    if strcmp(label,'broad')
+     matches=record.first==first && record.last==last && ismember(record.total,allowedTotal);
+    else
+     matches=record.first==first && record.last>=first;
+    end
+    if ~matches
      error('EFLM:ResumeSettings','Checkpoint %s does not match start positions.',path);
     end
+    last=record.last;
    else
-    chunkClock=tic; batchCompleted=0; batchFeasible=0;
-    showGeneration(label,first-1,searchLimit);
-    points=grf_start_chunk(checkpoints,label,chunk,total,cfg,baseProblem,...
-     @(count)showGeneration(label,count,searchLimit));
+    chunkClock=tic; batchCompleted=0; batchFeasible=0; batchCandidates=zeros(0,nv);
+    showGeneration(displayLabel,first-1,searchLimit);
+    chunkCfg=cfg; chunkCfg.startChunkFirst=first;
+    chunkProblem=baseProblem;
+    if adaptive
+     chunkProblem.lb(5)=max(chunkProblem.lb(5),max(cfg.swingLower,.8*swingReference)/width(5));
+     chunkProblem.ub(5)=min(chunkProblem.ub(5),(swingReference+cfg.swingUpper)/(2*width(5)));
+     chunkProblem.x0=max(chunkProblem.lb,min(chunkProblem.ub,chunkProblem.x0));
+    end
+    points=grf_start_chunk(checkpoints,label,chunk,total,chunkCfg,chunkProblem,...
+     @(count)showGeneration(displayLabel,count,searchLimit));
+    batchSkipped=last-first+1-size(points,1);
     generated=last;
-    showProgress(label,searchLimit);
-    baseProblem.x0=points(1,:);
-    [x,~,~,out,ss]=run(ms,baseProblem,CustomStartPointSet(points));
+    showProgress(displayLabel,searchLimit);
+    if isempty(points)
+     x=[]; ss=[];
+     out=struct('localSolverTotal',0,'localSolverSuccess',0);
+    else
+     chunkProblem.x0=points(1,:);
+     [x,~,~,out,ss]=run(ms,chunkProblem,CustomStartPointSet(points));
+    end
     if cfg.useParallel, drawnow; end % Deliver completed worker messages before saving.
     record=struct('first',first,'last',last,'total',total,'x',x,...
      'elapsed',toc(chunkClock),'localSolverTotal',out.localSolverTotal,...
      'localSolverSuccess',out.localSolverSuccess,'solutions',numel(ss),...
      'reportedStarts',batchCompleted,'feasibleStarts',batchFeasible,...
+     'skippedStarts',batchSkipped,...
      'completedAt',char(datetime('now','TimeZone','Asia/Tokyo','Format','yyyy-MM-dd HH:mm:ss Z')));
+    if stage==1
+     record.narrowCandidates=zeros(numel(ss),nv);
+     record.narrowCandidateCosts=zeros(numel(ss),1);
+     for solution=1:numel(ss)
+      record.narrowCandidates(solution,:)=ss(solution).X(:)';
+      record.narrowCandidateCosts(solution)=ss(solution).Fval;
+     end
+    end
+    if adaptive, record.swingCandidates=unique(batchCandidates,'rows','stable'); end
     atomicSave(path,struct('record',record));
+   end
+   if adaptive
+    auditPath=fullfile(checkpoints,sprintf('%s_swing_%05d.mat',label,chunk));
+    if isfile(auditPath)
+     savedAudit=load(auditPath,'accepted'); accepted=savedAudit.accepted;
+    else
+     finishProgress();
+     [accepted,swingChecks]=checkSwing(record.swingCandidates);
+     atomicSave(auditPath,struct('accepted',accepted,'checks',swingChecks,'referenceBefore',swingReference));
+    end
+    if ~isempty(accepted)
+     swingReference=lo(5)+accepted.x(5)*width(5);
+     if isempty(swingWinner) || better(accepted.stance,swingWinner.stance), swingWinner=accepted; end
+    end
    end
    if ~isempty(record.x)
     r=evaluate(record.x);
     if isempty(winner) || better(r,winnerResult), winner=record.x; winnerResult=r; end
    end
    completed=last; generated=last; feasible=feasible+record.feasibleStarts;
+   if isfield(record,'skippedStarts'), skipped=skipped+record.skippedStarts; end
+   batchSkipped=0;
    batchCompleted=0; batchFeasible=0;
    elapsed=elapsed+record.elapsed; solverTotal=solverTotal+record.localSolverTotal;
    solverSuccess=solverSuccess+record.localSolverSuccess; solutions=solutions+record.solutions;
-   showProgress(label,searchLimit);
+   showProgress(displayLabel,searchLimit);
   end
   finishProgress();
   stats=struct('starts',solverTotal,'successfulStarts',solverSuccess,...
-   'distinctSolutions',solutions,'feasibleStarts',feasible,'elapsed',elapsed);
+   'distinctSolutions',solutions,'feasibleStarts',feasible,'skippedStarts',skipped,'elapsed',elapsed);
  end
  function stop=recordStart(x,~,state)
   stop=false;
   if ~strcmp(state,'done') || stage<1 || stage>2, return; end
   r=evaluate(x); isFeasible=r.success && r.maxViolation<=cfg.constraintTolerance;
   if cfg.useParallel && ~isempty(getCurrentTask())
-   send(queue,double(isFeasible));
+   if adaptive, send(queue,[double(isFeasible),x(:)']); else, send(queue,double(isFeasible)); end
   else
-   receiveStart(double(isFeasible));
+   if adaptive, receiveStart([double(isFeasible),x(:)']); else, receiveStart(double(isFeasible)); end
   end
  end
- function receiveStart(isFeasible)
+ function receiveStart(message)
+  isFeasible=message(1);
+  if adaptive && isFeasible, batchCandidates(end+1,:)=message(2:end); end
   batchCompleted=batchCompleted+1; batchFeasible=batchFeasible+isFeasible;
   if mod(completed+batchCompleted,max(1,ceil(cfg.save_interval/20)))==0
-   label='broad'; total=broadLimit;
-   if stage==2, label='narrow'; total=cfg.localStarts; end
-   showProgress(label,total);
+   showProgress(progressLabel,progressTotal);
+  end
+ end
+ function [accepted,checks]=checkSwing(candidates)
+  accepted=[]; speeds=-inf(size(candidates,1),1);
+  checks=struct('simplifiedTried',0,'simplifiedPassed',0,'multibodyPassed',0);
+  for i=1:size(candidates,1)
+   candidate=evaluate(candidates(i,:));
+   if candidate.success, speeds(i)=candidate.body.speed; end
+  end
+  [~,order]=sort(speeds,'descend');
+  for i=order(:)'
+   if ~isfinite(speeds(i)), break; end
+   try
+    dense=sim_cycle_stage1_point_mass(lo+candidates(i,:).*width,p,tab,cfg,cfg.finalNodes);
+   catch failure
+    if startsWith(failure.identifier,'EFLM:'), continue; end
+    rethrow(failure);
+   end
+   if ~dense.success || dense.maxViolation>cfg.constraintTolerance, continue; end
+   xPhysical=lo+candidates(i,:).*width;
+   if xPhysical(5)<=xPhysical(4), continue; end
+   swing=stage1_candidate_swing(dense,p,cfg);
+   checks.simplifiedTried=checks.simplifiedTried+1;
+   if ~isempty(swing.simplified) && swing.simplified.valid
+    checks.simplifiedPassed=checks.simplifiedPassed+1;
+   end
+   if swing.valid
+    checks.multibodyPassed=1;
+    accepted=struct('x',candidates(i,:),'stance',dense,'swing',swing);
+    return;
+   end
   end
  end
  function showProgress(label,total)
-  done=completed+batchCompleted; good=feasible+batchFeasible;
-  fraction=min(1,done/total); ratio=good/max(1,done); barWidth=20;
+  processed=completed+batchCompleted+batchSkipped; good=feasible+batchFeasible;
+  skipCount=skipped+batchSkipped; done=processed-skipCount;
+  fraction=min(1,processed/total); ratio=good/max(1,done); barWidth=20;
   filled=floor(barWidth*fraction);
   line=sprintf('%s | generated %d/%d | optimized [%s%s] %3.0f%% (%d/%d) | feasible %.1f%% (%d/%d)',...
    label,generated,total,repmat('=',1,filled),repmat(' ',1,barWidth-filled),...
-   100*fraction,done,total,100*ratio,good,done);
+   100*fraction,processed,total,100*ratio,good,done);
+  if stage==2 && skipCount>0
+   line=strrep(line,'optimized [','processed [');
+   line=sprintf('%s | skipped %d',line,skipCount);
+  end
   writeProgressLine(line);
  end
  function showGeneration(label,count,total)

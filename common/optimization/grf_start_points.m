@@ -3,9 +3,12 @@ function points=grf_start_points(stream,count,cfg,problem,isBroad,isFirst,onGene
 % a direct optimization variable; this projection is only start generation.
 if nargin<7, onGenerated=[]; end
 p=robot_parameters(); lo=cfg.lower; width=cfg.upper-lo;
+adaptive=isfield(cfg,'adaptiveSwing') && cfg.adaptiveSwing;
+if isfield(cfg,'legCount'), p.m=p.m*cfg.legCount; end
 lb=lo+problem.lb.*width; ub=lo+problem.ub.*width;
 op=spline_operators(cfg.controlCount,1); w=op.I(2:end-1);
 points=zeros(count,numel(lo)); seed=lo+problem.x0.*width;
+kept=0;
 legLengthRange=[0.16,0.345]; % m; upper limit rounded outward from mechanism reach
 trajectoryCfg=cfg;
 trajectoryCfg.flightEndpointsOnly=true;
@@ -14,11 +17,15 @@ if isfield(cfg,'startMaxAttempts'), maxAttempts=cfg.startMaxAttempts; end
 if isfield(cfg,'toeAngleStartTable')
  toeTable=cfg.toeAngleStartTable;
 else
- toeTable=build_toe_angle_start_table(p);
+ springEnabled=~isfield(cfg,'springEnabled') || cfg.springEnabled;
+ toeTable=build_toe_angle_start_table(p,springEnabled);
 end
 for row=1:count
- if row==1 && isFirst && reachesStance(seed)
-  points(row,:)=problem.x0;
+ % Give the selected broad center a chance to repair dense-grid violations.
+ seedTimingOK=~adaptive || (seed(5)>seed(4) && (seed(4)+seed(5))/2>=cfg.minGaitDuration);
+ if row==1 && isFirst && seedTimingOK && (~isBroad || reachesStance(seed))
+  kept=kept+1;
+  points(kept,:)=problem.x0;
   if ~isempty(onGenerated), onGenerated(row); end
   continue;
  end
@@ -26,18 +33,29 @@ for row=1:count
  rejected=zeros(1,5); % friction, leg length, toe angle, hip torque, knee torque
  for attempt=1:maxAttempts
   a=lb+rand(stream,1,numel(lo)).*(ub-lb);
+  if adaptive
+   minStance=max(lb(4),2*cfg.minGaitDuration-ub(5));
+   maxStance=min(ub(4),ub(5)-1e-8);
+   if minStance>maxStance, break; end
+   a(4)=minStance+rand(stream)*(maxStance-minStance);
+   minSwing=max([lb(5),a(4)+1e-8,2*cfg.minGaitDuration-a(4)]);
+   a(5)=minSwing+rand(stream)*(ub(5)-minSwing);
+   duty=2*a(4)/(a(4)+a(5));
+  else
   minTs=max(lb(4),cfg.minGaitDuration*lb(5));
   if minTs>ub(4), error('EFLM:Bounds','No feasible duration in start box.'); end
   a(4)=minTs+rand(stream)*(ub(4)-minTs);
   maxD=min(ub(5),a(4)/cfg.minGaitDuration);
   a(5)=lb(5)+rand(stream)*(maxD-lb(5));
+  duty=a(5);
+  end
   iz=cfg.index.fz; ix=cfg.index.fx;
   if isBroad
    z=a(iz)/sum(a(iz));
   else
    z=balance_grf_within_bounds(a(iz),lb(iz),ub(iz),ones(size(w)),1);
   end
-  capacity=p.frictionCoefficient*p.m*p.g*z/(a(5)*(w*z'));
+  capacity=p.frictionCoefficient*p.m*p.g*z/(duty*(w*z'));
   lowerFx=max(lb(ix),-capacity); upperFx=min(ub(ix),capacity);
   if any(lowerFx>upperFx) || w*lowerFx'>1e-10 || w*upperFx'<-1e-10
    rejected(1)=rejected(1)+1;
@@ -54,9 +72,14 @@ for row=1:count
   accepted=true; break;
  end
  if ~accepted
+  if ~isBroad || adaptive
+   if ~isempty(onGenerated), onGenerated(row); end
+   continue;
+  end
   % The incumbent is a guaranteed fallback only if it satisfies the new box.
   a=seed; b=prescribed_grf_motion(a,p,3,trajectoryCfg);
-  if ~reachesStance(a) || any(a<lb-1e-9 | a>ub+1e-9) || a(4)/a(5)<cfg.minGaitDuration-1e-9 || ...
+  duty=a(5);
+  if ~reachesStance(a) || any(a<lb-1e-9 | a>ub+1e-9) || a(4)/duty<cfg.minGaitDuration-1e-9 || ...
     max(b.horizontalGRF.shapeConstraints)>1e-8 || abs(b.horizontalGRF.normalizedImpulse)>1e-8
    error('EFLM:StartGeneration',...
     ['Start %d/%d: no acceptable candidate after %d attempts. ' ...
@@ -64,9 +87,11 @@ for row=1:count
     row,count,maxAttempts,rejected(1),rejected(2),rejected(3),rejected(4),rejected(5));
   end
  end
- points(row,:)=(a-lo)./width;
+ kept=kept+1;
+ points(kept,:)=(a-lo)./width;
  if ~isempty(onGenerated), onGenerated(row); end
 end
+points=points(1:kept,:);
  function [inside,failedCheck]=reachesStance(a)
   trajectory=prescribed_grf_motion(a,p,cfg.nodes,cfg,true,true);
   [inside,failedCheck]=check_grf_start_geometry(trajectory,p,toeTable,legLengthRange,cfg.constraintTolerance);

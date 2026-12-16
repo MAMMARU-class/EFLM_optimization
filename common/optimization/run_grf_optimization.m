@@ -16,6 +16,11 @@ if isempty(resumeFolder)
  mkdir(folder); save(fullfile(folder,'settings.mat'),'cfg','p');
  copyfile(fullfile(root,'common'),fullfile(folder,'source','common'));
  copyfile(fullfile(root,'stage1_point_mass'),fullfile(folder,'source','stage1_point_mass'));
+ if cfg.adaptiveSwing
+  for directory={'stage3_swing_motion','stage4_1_multi_body_stance'}
+   copyfile(fullfile(root,directory{1}),fullfile(folder,'source',directory{1}));
+  end
+ end
  copyfile(fullfile(root,'run_stage1_optimization.m'),fullfile(folder,'source','run_stage1_optimization.m'));
  for asset={'info/link_mass_properties.csv','mujoco/parameters.json'}
   relative=fullfile('model','leg_model',asset{1});
@@ -25,25 +30,76 @@ if isempty(resumeFolder)
  end
 else
  saved=load(fullfile(resumeFolder,'settings.mat'),'cfg','p'); cfg=saved.cfg; p=saved.p;
+ checkpointFolder=fullfile(resumeFolder,'checkpoints');
+ narrowPlan=fullfile(checkpointFolder,'narrow_plan.mat');
+ narrowStarted=isfile(narrowPlan) || ~isempty(dir(fullfile(checkpointFolder,'narrow_*.mat')));
+ updateSettings=false;
+ if isfile(narrowPlan)
+  saved=load(narrowPlan,'plan'); cfg.narrowCenterCount=saved.plan.requested;
+ end
+ if isfield(overrides,'narrowCenterCount')
+  count=overrides.narrowCenterCount;
+  validateattributes(count,{'numeric'},{'scalar','finite','integer','positive'});
+  previous=1;
+  if isfield(cfg,'narrowCenterCount'), previous=cfg.narrowCenterCount; end
+  if count~=previous && narrowStarted
+   error('EFLM:ResumeSettings','narrowCenterCount can only change before narrow search starts.');
+  end
+  cfg.narrowCenterCount=count;
+  updateSettings=updateSettings || count~=previous;
+  overrides=rmfield(overrides,'narrowCenterCount');
+ end
  if isfield(overrides,'broadStarts')
   requestedBroadStarts=overrides.broadStarts;
   validateattributes(requestedBroadStarts,{'numeric'},{'scalar','integer','positive'});
-  if requestedBroadStarts>cfg.broadStarts || ...
-     mod(requestedBroadStarts,cfg.save_interval)~=0
-   error('EFLM:ResumeSettings','broadStarts must be no greater than the saved plan and divisible by save_interval.');
+  if requestedBroadStarts~=cfg.broadStarts
+   if narrowStarted || isfile(fullfile(checkpointFolder,'broad_early_stop.mat'))
+    error('EFLM:ResumeSettings','broadStarts cannot change after the broad-to-narrow transition.');
+   end
+   if mod(requestedBroadStarts,cfg.save_interval)~=0
+    error('EFLM:ResumeSettings','broadStarts must be divisible by save_interval.');
+   end
+   % A saved partial chunk cannot be resized without repeating its starts.
+   if requestedBroadStarts>cfg.broadStarts && mod(cfg.broadStarts,cfg.save_interval)~=0
+    chunk=ceil(cfg.broadStarts/cfg.save_interval);
+    if isfile(fullfile(checkpointFolder,sprintf('broad_%05d.mat',chunk))) || ...
+       isfile(fullfile(checkpointFolder,sprintf('broad_points_%05d.mat',chunk)))
+     error('EFLM:ResumeSettings','The saved final broad chunk is partial and cannot be extended.');
+    end
+   end
+   if requestedBroadStarts>cfg.broadStarts && ...
+      any(cellfun(@(name)isfile(fullfile(checkpointFolder,name)),{'broad_starts.mat','broad_starts_stream.mat'}))
+    error('EFLM:ResumeSettings','Legacy pre-generated broad start sets cannot be extended.');
+   end
+   pastTotals=cfg.broadStarts;
+   if isfield(cfg,'checkpointBroadTotal'), pastTotals=[pastTotals cfg.checkpointBroadTotal]; end
+   cfg.checkpointBroadTotal=unique(pastTotals);
+   cfg.broadStarts=requestedBroadStarts;
+   updateSettings=true;
   end
-  cfg.checkpointBroadTotal=cfg.broadStarts;
-  cfg.broadStarts=requestedBroadStarts;
   overrides=rmfield(overrides,'broadStarts');
  end
+ if isfield(overrides,'localStarts')
+  requestedLocalStarts=overrides.localStarts;
+  validateattributes(requestedLocalStarts,{'numeric'},{'scalar','finite','integer','positive'});
+  updateSettings=updateSettings || requestedLocalStarts~=cfg.localStarts;
+  cfg.localStarts=requestedLocalStarts;
+  overrides=rmfield(overrides,'localStarts');
+ end
  if ~isempty(fieldnames(overrides))
-  error('EFLM:ResumeSettings','Pass only resumeFolder, broadStarts and finishBroadEarly.');
+  error('EFLM:ResumeSettings','Pass only resumeFolder, broadStarts, localStarts, finishBroadEarly and narrowCenterCount.');
  end
  if cfg.layoutVersion~=3 && (cfg.layoutVersion~=4 || ~strcmp(cfg.curveType,'bspline'))
   error('EFLM:ResumeSettings',...
    'This checkpoint uses another formulation. Resume old runs using the source snapshot in that log folder.');
  end
  folder=resumeFolder;
+ if updateSettings
+  settingsPath=fullfile(folder,'settings.mat');
+  temporary=[settingsPath '.tmp'];
+  save(temporary,'cfg','p','-v7');
+  movefile(temporary,settingsPath,'f');
+ end
 end
 fprintf('Run folder: %s\n',folder);
 if cfg.layoutVersion==4
@@ -52,7 +108,8 @@ if cfg.layoutVersion==4
 else
  fprintf('Resuming legacy stage1 with saved settings.\n');
 end
-tab=build_exact_geometry_cache(p,cfg.layoutVersion==4); prepare_optimization_pool(cfg);
+springEnabled=~isfield(cfg,'springEnabled') || cfg.springEnabled;
+tab=build_exact_geometry_cache(p,cfg.layoutVersion==4 && springEnabled); prepare_optimization_pool(cfg);
 warningGuard=onCleanup(@()optimization_warning_mode('restore',cfg)); %#ok<NASGU>
 try
  optimization_warning_mode('disable',cfg);
@@ -81,19 +138,31 @@ for axis={'x','z'}
 end
 fid=fopen(fullfile(folder,'report.txt'),'w');
 fprintf(fid,'Stage1, layout %d\n',cfg.layoutVersion);
+if springEnabled
+ fprintf(fid,'Spring link: elastic\n');
+else
+ fprintf(fid,'Spring link: rigid at reference length\n');
+end
 if isfield(cfg,'objectiveKind'), fprintf(fid,'Objective: %s\n',cfg.objectiveKind); end
 fprintf(fid,'Variables: %d; equalities: 2; effective dimension: %d\n',numel(cfg.initial),numel(cfg.initial)-2);
 fprintf(fid,'Broad: %d/%d starts at %d nodes; narrow: %d at %d nodes; checkpoint: %d starts\n',...
  result.stageStats.global.starts,cfg.broadStarts,cfg.nodes,result.stageStats.local.starts,cfg.narrowNodes,cfg.save_interval);
+fprintf(fid,'Narrow boxes: %d/%d; planned starts per box: %d\n',...
+ size(result.stageStats.local.centers,1),result.settings.narrowCenterCount,cfg.localStarts);
+fprintf(fid,'Narrow starts skipped by screening: %d\n',result.stageStats.local.skippedStarts);
 fprintf(fid,'Status: %s\nCost: %.12g\nSpeed: %.12g\nCoT: %.12g\nMax violation: %.12g\n',...
  result.status,result.final.objective,result.final.body.speed,result.final.cot,result.final.maxViolation);
 fprintf(fid,'Broad seconds: %.9g\nNarrow seconds: %.9g\n',result.stageStats.global.elapsed,result.stageStats.local.elapsed);
 if cfg.layoutVersion==4
  a=result.bestVariables;
  ix=cfg.index;
+ duty=result.final.body.Ts/result.final.body.T;
  fprintf(fid,'\nSelected parameters\n');
  fprintf(fid,'T_st [s]: %.15g\nDuty [-]: %.15g\nv_x(0) [m/s]: %.15g\ntheta_L [rad]: %.15g\nr(0) [m]: %.15g\n',...
-  a(ix.stanceTime),a(5),a(1),a(2),a(ix.r0));
+  a(ix.stanceTime),duty,a(1),a(2),a(ix.r0));
+ if isfield(result,'swing')
+  fprintf(fid,'T_sw [s]: %.15g\nFlight per step [s]: %.15g\n',a(5),result.final.body.Tf);
+ end
  for axis={'x','z'}
   label=axis{1}; c=g.(['c' label]); amplitude=g.(['A' label]);
   fprintf(fid,'\n%s GRF control points (index, coefficient, force [N])\n',upper(label));

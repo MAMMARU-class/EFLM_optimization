@@ -1,8 +1,10 @@
-function table=build_toe_angle_start_table(p)
+function table=build_toe_angle_start_table(p,springEnabled)
 % Envelope of the unwrapped toe-link direction relative to the leg direction.
 % Keep a margin for the sampled spring range and linear interpolation.
+if nargin<2, springEnabled=true; end
 k=linspace(p.jointLower(2),p.jointUpper(2),2049)';
 spring=linspace(0,p.smax,301);
+if ~springEnabled, spring=0; end
 [K,S]=ndgrid(k,spring);
 geometry=exact_polar_geometry(K,S,p);
 table=[];

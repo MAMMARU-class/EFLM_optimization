@@ -65,6 +65,7 @@ for tt=linspace(0,cfg.cycles*b.T,max(2,ceil(duration*cfg.fps)))
   u=linspace(.1,.9,13); offset=(-1).^(0:12)*min(.012,max(.004,.06*lengthSpring));
   offset([1,end])=0;
   coil=pts(2,:)+[0,u,1]'*delta+[0,offset,0]'*normal;
+  if isfield(cfg,'springEnabled') && ~cfg.springEnabled, coil=pts([2 5],:); end
   set(spring,'XData',coil(:,1),'YData',coil(:,2),'Visible','on');
  else
   set([link,spring,active,passive],'Visible','off');

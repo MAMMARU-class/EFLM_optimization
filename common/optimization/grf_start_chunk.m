@@ -1,16 +1,31 @@
 function points=grf_start_chunk(folder,label,chunk,total,cfg,problem,onGenerated)
 % Keep all large start-point data outside optimizer callback workspaces.
 first=(chunk-1)*cfg.save_interval+1;
+if isfield(cfg,'startChunkFirst'), first=cfg.startChunkFirst; end
 last=min(total,first+cfg.save_interval-1); count=last-first+1;
 path=fullfile(folder,sprintf('%s_points_%05d.mat',label,chunk));
 nv=numel(cfg.lower);
+isBroad=strcmp(label,'broad');
 if isfile(path)
  saved=load(path); points=saved.points;
+ if ~isBroad && (saved.total~=total || saved.first~=first || ...
+     (isfield(saved,'plannedCount') && saved.plannedCount~=count))
+  % Unfinished start sets can be regenerated with the requested budget.
+  delete(path);
+  points=grf_start_chunk(folder,label,chunk,total,cfg,problem,onGenerated);
+  return;
+ end
  allowedTotal=total;
  if strcmp(label,'broad') && isfield(cfg,'checkpointBroadTotal')
   allowedTotal=[total cfg.checkpointBroadTotal];
  end
- if ~ismember(saved.total,allowedTotal) || saved.first~=first || size(points,1)~=count || size(points,2)~=nv
+ expectedCount=count;
+ if (~isBroad || (isfield(cfg,'adaptiveSwing') && cfg.adaptiveSwing)) && ...
+     isfield(saved,'plannedCount') && saved.plannedCount==count
+  expectedCount=size(points,1);
+ end
+ if ~ismember(saved.total,allowedTotal) || saved.first~=first || ...
+    expectedCount>count || size(points,1)~=expectedCount || size(points,2)~=nv
   error('EFLM:ResumeSettings','Start-point chunk does not match settings.');
  end
  onGenerated(last);
@@ -31,10 +46,20 @@ if isfile(legacy)
  points=source.starts(first:last,:);
 else
  % A private per-chunk stream makes restarting independent of solver RNG use.
- seed=mod(double(cfg.seed)+chunk-1+double(strcmp(label,'narrow'))*1000000000,2^32);
+ seed=mod(double(cfg.seed)+chunk-1+double(~strcmp(label,'broad'))*1000000000,2^32);
+ if startsWith(label,'narrow_box_')
+  seed=mod(seed+104729*str2double(extractAfter(label,'narrow_box_')),2^32);
+ elseif startsWith(label,'narrow_near_box_')
+  seed=mod(seed+104729*str2double(extractAfter(label,'narrow_near_box_')),2^32);
+ end
  stream=RandStream('mt19937ar','Seed',seed);
  if cfg.layoutVersion==4
-  points=grf_start_points(stream,count,cfg,problem,strcmp(label,'broad'),first==1,...
+  startProblem=problem;
+  if ~isBroad
+   startProblem.lb=max(problem.lb,problem.x0-cfg.narrowStartRadius);
+   startProblem.ub=min(problem.ub,problem.x0+cfg.narrowStartRadius);
+  end
+  points=grf_start_points(stream,count,cfg,startProblem,isBroad,first==1,...
    @(generated)onGenerated(first-1+generated));
  elseif strcmp(label,'broad')
   lo=cfg.lower; width=cfg.upper-lo;
@@ -52,7 +77,8 @@ else
  end
 end
 temporary=[path '.tmp'];
-save(temporary,'points','first','total','-v7'); movefile(temporary,path,'f');
+plannedCount=count;
+save(temporary,'points','first','total','plannedCount','-v7'); movefile(temporary,path,'f');
 onGenerated(last);
 end
 
