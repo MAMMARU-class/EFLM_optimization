@@ -5,6 +5,7 @@ Tf=from.body.Tf; assert(Tf>0,'Positive flight duration required.');
 n=cfg.controlCount; u=linspace(0,1,cfg.nodes)';
 geometryOnly=isfield(cfg,'geometryOnly') && cfg.geometryOnly;
 geometryMultiStart=isfield(cfg,'geometryMultiStart') && cfg.geometryMultiStart;
+quiet=isfield(cfg,'quiet') && cfg.quiet;
 [B,D,A]=basis(n,u); [E,V,W]=basis(n,[0;1]);
 start=boundary(from,numel(from.body.t),p); finish=boundary(to,1,p);
 if isfield(cfg,'boundary'), start=cfg.boundary(1:3,:); finish=cfg.boundary(4:6,:); end
@@ -27,12 +28,15 @@ options=optimoptions('fmincon','Display','off','Algorithm','sqp',...
  'ConstraintTolerance',cfg.constraintTolerance);
 rng(cfg.seed);
 best=Y0(:); bestViolation=Inf; bestCost=Inf; flag=0; info=struct;
-finalists=[];
+finalists=struct('y',{},'flag',{},'solver',{});
 searchCounts=zeros(2,2);
+resumeState=[];
+phaseStart=1;
 if geometryMultiStart && isfield(cfg,'initialControls')
- assert(isequal(size(cfg.initialControls),[n,2]) && ...
-  max(abs(H*cfg.initialControls-rhs),[],'all')<=cfg.constraintTolerance,...
-  'The initial swing must match the requested stance endpoint conditions.');
+ assert(isequal(size(cfg.initialControls),[n,2]),...
+  'The initial swing must have the requested control count.');
+ % Preserve the internal shape while applying the current endpoint data.
+ % A prior Stage 5 trajectory may have used a different spring convention.
  initialCoordinates=Z'*(cfg.initialControls-C0);
  best=initialCoordinates(:);
  finalists=struct('y',best,'flag',flag,'solver',info);
@@ -59,10 +63,23 @@ elseif geometryOnly && ~geometryMultiStart
   [best,~,flag,info]=fmincon(@geometryCost,best,[],[],[],[],[],[],@geometryConstraints,options);
  end
 end
+if geometryMultiStart && isfield(cfg,'resumeCheckpoint') && ~isempty(cfg.resumeCheckpoint)
+ loaded=load(cfg.resumeCheckpoint,'state'); resumeState=loaded.state;
+ assert(isequal(size(resumeState.H),size(H)) && ...
+  max(abs(resumeState.H-H),[],'all')<1e-12 && ...
+  max(abs(resumeState.rhs-rhs),[],'all')<1e-9 && ...
+  resumeState.controlCount==n,'Stage 5 checkpoint boundary conditions do not match.');
+ best=resumeState.best; bestViolation=resumeState.bestViolation;
+ bestCost=resumeState.bestCost; flag=resumeState.flag; info=resumeState.info;
+ finalists=resumeState.finalists; searchCounts=resumeState.searchCounts;
+ phaseStart=resumeState.phase;
+ fprintf('Resuming Stage 5 phase %d with %d saved starts.\n',phaseStart,...
+  sum(~cellfun(@isempty,resumeState.records)));
+end
 if ~geometryOnly || geometryMultiStart
 phaseCount=2;
 if cfg.localStarts==0, phaseCount=1; end
-for phase=1:phaseCount
+for phase=phaseStart:phaseCount
  phaseClock=tic;
  if phase==1, count=cfg.broadStarts; nodes=cfg.nodes;
  else, count=cfg.localStarts; nodes=cfg.narrowNodes; end
@@ -80,32 +97,51 @@ for phase=1:phaseCount
   lowerVariables=[repmat(lengthLower,size(Z,2),1);-inf(size(Z,2),1)];
   upperVariables=[repmat(lengthUpper,size(Z,2),1);inf(size(Z,2),1)];
   center=max(lowerVariables,min(upperVariables,center));
-  fprintf('Length control bounds [m]: %.9g .. %.9g\n',lengthLower,lengthUpper);
+  if ~quiet, fprintf('Length control bounds [m]: %.9g .. %.9g\n',lengthLower,lengthUpper); end
  end
  feasibleCount=0; lineLength=0;
  if phase==1, label='broad'; else, label='narrow'; end
  showProgress(0);
  completedCount=0;
  queue=parallel.pool.DataQueue; afterEach(queue,@receiveProgress);
- starts=repmat(center,1,count);
- % Scale leg length in metres and leg angle in radians separately.
- scale=[repmat(max(grid.high-grid.low),size(Z,2),1);repmat(pi,size(Z,2),1)];
- spread=.25;
- if phase==2, spread=cfg.localRadius; end
- starts(:,2:end)=center+spread*scale.*randn(numel(center),count-1);
- if geometryMultiStart
-  if phase==1
-   starts(1:size(Z,2),2:end)=lengthLower+(lengthUpper-lengthLower)*rand(size(Z,2),count-1);
+ if ~isempty(resumeState) && resumeState.phase==phase && ~isempty(resumeState.starts)
+  starts=resumeState.starts; checkpointRecords=resumeState.records;
+  assert(size(starts,2)==count && numel(checkpointRecords)==count,...
+   'Stage 5 checkpoint search count does not match the configured count.');
+ else
+  starts=repmat(center,1,count);
+  % Scale leg length in metres and leg angle in radians separately.
+  scale=[repmat(max(grid.high-grid.low),size(Z,2),1);repmat(pi,size(Z,2),1)];
+  spread=.25;
+  if phase==2, spread=cfg.localRadius; end
+  starts(:,2:end)=center+spread*scale.*randn(numel(center),count-1);
+  if geometryMultiStart
+   if phase==1
+    starts(1:size(Z,2),2:end)=lengthLower+(lengthUpper-lengthLower)*rand(size(Z,2),count-1);
+   end
+   starts=max(lowerVariables,min(upperVariables,starts));
   end
-  starts=max(lowerVariables,min(upperVariables,starts));
+  checkpointRecords=cell(count,1);
  end
- records=cell(count,1);
+ pending=find(cellfun(@isempty,checkpointRecords));
+ completedCount=count-numel(pending);
+ feasibleCount=sum(cellfun(@(r)~isempty(r) && r.feasible,checkpointRecords));
+ showProgress(completedCount);
+ saveCheckpoint(phase,starts,checkpointRecords);
  workers=0; if cfg.useParallel, workers=cfg.parallelWorkers; end
  solveOne=@solveStart;
- parfor (trial=1:count,workers)
-  records{trial}=solveOne(starts(:,trial));
-  send(queue,records{trial}.feasible);
+ finishedRecords=cell(numel(pending),1);
+ parfor (task=1:numel(pending),workers)
+  trial=pending(task);
+  trialRecord=solveOne(starts(:,trial));
+  finishedRecords{task}=trialRecord;
+  send(queue,struct('trial',trial,'record',trialRecord));
  end
+ for task=1:numel(pending)
+  checkpointRecords{pending(task)}=finishedRecords{task};
+ end
+ records=checkpointRecords;
+ saveCheckpoint(phase,starts,records);
  for trial=1:count
   record=records{trial};
   if isempty(record.y), continue; end
@@ -118,18 +154,20 @@ for phase=1:phaseCount
   end
  end
  feasibleCount=sum(cellfun(@(r)r.feasible,records)); showProgress(count);
- fprintf('\n');
+ if ~quiet, fprintf('\n'); end
  searchCounts(phase,:)=[count,feasibleCount];
  if geometryMultiStart
   validRecords=records(~cellfun(@(r)isempty(r.y),records));
   scores=cellfun(@(r)[~r.feasible,double(~r.feasible)*r.violation,r.cost],validRecords,'UniformOutput',false);
-  [~,order]=sortrows(vertcat(scores{:}),[1,2,3]);
+  order=[];
+  if ~isempty(scores), [~,order]=sortrows(vertcat(scores{:}),[1,2,3]); end
   for index=order(1:min(16,numel(order)))'
    record=validRecords{index};
    finalists(end+1)=struct('y',record.y,'flag',record.flag,'solver',record.solver); %#ok<AGROW>
   end
  end
  bestViolation=Inf; bestCost=Inf;
+ if phase<phaseCount, saveCheckpoint(phase+1,[],cell(0,1)); end
 end
 end
 y=best;
@@ -184,7 +222,25 @@ out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive
    solution=candidate; exitValue=0; solverInfo=struct;
    evaluated=evaluate(C0);
   else
+   if isfield(cfg,'feasibilityFirst') && cfg.feasibilityFirst
+    recoveryOptions=optimoptions('lsqnonlin','Display','off',...
+     'MaxIterations',min(cfg.maxIterations,60));
+    candidate=lsqnonlin(@recoveryResidual,candidate,lowerVariables,upperVariables,recoveryOptions);
+    initialResult=evaluateTrial(candidate);
+    rho=max([0;initialResult.constraints]);
+    [recovered,~,exitValue,solverInfo]=fmincon(@(z)z(end),[candidate;rho],...
+     [],[],[],[],[lowerVariables;0],[upperVariables;Inf],@feasibilityConstraints,options);
+    candidate=recovered(1:end-1);
+   end
    [solution,~,exitValue,solverInfo]=fmincon(@trialObjective,candidate,[],[],[],[],lowerVariables,upperVariables,@trialConstraints,options);
+   if isfield(cfg,'feasibilityFirst') && cfg.feasibilityFirst
+    recoveredResult=evaluateTrial(candidate); optimizedResult=evaluateTrial(solution);
+    recoveredViolation=max([0;recoveredResult.constraints]);
+    optimizedViolation=max([0;optimizedResult.constraints]);
+    if optimizedViolation>cfg.constraintTolerance && recoveredViolation<optimizedViolation
+     solution=candidate;
+    end
+   end
    evaluated=evaluateTrial(solution);
   end
   costValue=evaluated.cost; violationValue=max([0;evaluated.constraints]);
@@ -193,6 +249,12 @@ out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive
 
   function value=trialObjective(candidateY)
    result=evaluateTrial(candidateY); value=result.cost;
+  end
+  function residual=recoveryResidual(candidateY)
+   result=evaluateTrial(candidateY); residual=max(0,result.constraints);
+  end
+  function [c,e]=feasibilityConstraints(augmented)
+   [c,e]=trialConstraints(augmented(1:end-1)); c=c-augmented(end);
   end
   function [c,e]=trialConstraints(candidateY)
    result=evaluateTrial(candidateY);
@@ -208,13 +270,29 @@ out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive
    result=lastEvaluation;
   end
  end
- function receiveProgress(value)
-  completedCount=completedCount+1; feasibleCount=feasibleCount+value;
+ function receiveProgress(message)
+  checkpointRecords{message.trial}=message.record;
+  completedCount=completedCount+1; feasibleCount=feasibleCount+message.record.feasible;
+  if isfield(cfg,'save_interval') && mod(completedCount,cfg.save_interval)==0
+   saveCheckpoint(phase,starts,checkpointRecords);
+  end
   if completedCount==1 || mod(completedCount,max(1,ceil(count/100)))==0
    showProgress(completedCount);
   end
  end
+ function saveCheckpoint(currentPhase,currentStarts,currentRecords)
+  if ~isfield(cfg,'checkpointFile') || isempty(cfg.checkpointFile), return; end
+  state=struct('phase',currentPhase,'starts',currentStarts,'records',{currentRecords},...
+   'best',best,'bestViolation',bestViolation,'bestCost',bestCost,...
+   'flag',flag,'info',info,'finalists',finalists,'searchCounts',searchCounts,...
+   'H',H,'rhs',rhs,'controlCount',n);
+  temporary=[cfg.checkpointFile,'.tmp'];
+  save(temporary,'state','-v7.3');
+  [moved,message]=movefile(temporary,cfg.checkpointFile,'f');
+  assert(moved,'Stage 5 checkpoint save failed: %s',message);
+ end
  function showProgress(completed)
+  if quiet, return; end
   filled=floor(20*completed/count);
   line=sprintf('%s progress [%s%s] %3.0f%% | feasible %.1f%% (%d/%d) | finished %d/%d | %.0f s',...
    label,repmat('=',1,filled),repmat(' ',1,20-filled),...
@@ -295,13 +373,13 @@ out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive
    for j=1:numel(t)
     pose=[hip(j,:),0,q(j,:),geo.qa(j)]';
     velocity=[hipv(j,:),0,0,0,0]';
-    [~,~,~,terms]=torque_dynamics_stage4([pose;velocity],[0;0],leg);
-    map=[terms.toeJacobian(:,4:6);terms.springJacobian(4:6)];
+    [~,~,~,dynamicsTerms]=torque_dynamics_stage4([pose;velocity],[0;0],leg);
+    map=[dynamicsTerms.toeJacobian(:,4:6);dynamicsTerms.springJacobian(4:6)];
     velocity(4:6)=map\[relv(j,:)';sd(j)];
-    [~,~,~,terms]=torque_dynamics_stage4([pose;velocity],[0;0],leg);
-    acceleration=map\([rela(j,:)';sdd(j)]-[terms.toeBias;terms.springBias]);
-    generalized=terms.mass*[grid.hipa(j,:)';0;acceleration]+terms.bias-terms.passive;
-    springMap=terms.springJacobian(4:6);
+    [~,~,~,dynamicsTerms]=torque_dynamics_stage4([pose;velocity],[0;0],leg);
+    acceleration=map\([rela(j,:)';sdd(j)]-[dynamicsTerms.toeBias;dynamicsTerms.springBias]);
+    generalized=dynamicsTerms.mass*[grid.hipa(j,:)';0;acceleration]+dynamicsTerms.bias-dynamicsTerms.passive;
+    springMap=dynamicsTerms.springJacobian(4:6);
     tau(j,:)=generalized(4:5)'-springMap(1:2)*(generalized(6)/springMap(3));
     qd(j,:)=velocity(4:5)';
    end

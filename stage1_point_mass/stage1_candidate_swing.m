@@ -5,12 +5,14 @@ stepDistance=b.distance;
 seed=stance;
 seed.body.Tf=b.Ts+2*b.Tf;
 seed.s=zeros(size(stance.s));
-settings=struct('controlCount',11,'nodes',81,'narrowNodes',81,'finalNodes',201,...
+settings=struct('controlCount',11,'nodes',121,...
+ 'narrowNodes',121,'finalNodes',121,...
  'maxIterations',100,'maxEvaluations',10000,'constraintTolerance',1e-5,...
  'seed',cfg.seed,'broadStarts',cfg.simplifiedSwingStarts,'localStarts',0,...
  'useParallel',cfg.useParallel,'parallelWorkers',cfg.parallelWorkers,'localRadius',.15,...
  'minimumHeight',0,'footMass',1,'weights',[0,0,1],'geometryOnly',true,...
- 'geometryMultiStart',true,'matchAcceleration',false,'hipTrajectory',@hipTrajectory);
+ 'geometryMultiStart',true,'matchAcceleration',false,'hipTrajectory',@hipTrajectory,...
+ 'quiet',true);
 result=struct('valid',false,'simplified',[],'multibody',[],'failure','');
 try
  result.simplified=optimize_swing_guess(seed,seed,p,settings);
@@ -19,13 +21,15 @@ try
  leg.linkMass([1,6])=0;
  leg.linkInertia([1,6])=0;
  settings.multibodyLeg=leg;
+ settings.feasibilityFirst=true;
  % Match the Stage 4 inverse dynamics with prescribed spring displacement.
- settings.broadStarts=cfg.multibodySwingStarts;
+ settings.broadStarts=1;
+ settings.useParallel=false;
  settings.initialControls=result.simplified.controls;
  result.multibody=optimize_swing_guess(seed,seed,p,settings);
  result.valid=result.multibody.valid;
 catch failure
- if ~any(contains(failure.message,{'No common reachable length interval','Endpoint derivatives require length controls'}))
+ if strcmp(failure.identifier,'MATLAB:OperationTerminated')
   rethrow(failure);
  end
  result.failure=failure.message;

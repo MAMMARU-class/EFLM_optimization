@@ -15,17 +15,29 @@ cfg.legCount=1;
 cfg.adaptiveSwing=false;
 cfg.swingReference=.1; cfg.swingLower=.001;
 cfg.swingUpper=.2;
-cfg.simplifiedSwingStarts=1000;
+cfg.simplifiedSwingStarts=500;
 cfg.multibodySwingStarts=1000;
 cfg.narrowStartRadius=0.03; % Fraction of the full scaled range used for starts.
 cfg.minimumInteriorSpringDisplacement=0; % m; allow the preload stop throughout stance
 cfg.save_interval=2000; cfg.narrowNodes=1201; cfg.parallelWorkers=20;
+cfg.swingCheckInterval=5000;
 cfg.startMaxAttempts=10000;
 cfg.w1=100; cfg.w2=1; cfg.targetSpeed=6; cfg.targetCoT=.5;
 cfg.objectiveKind='speed_target_min_cot';
 cfg.model='stage1_point_mass';
 cfg.method='independent_stance_time_bspline';
 basic={'vx0','thetaL','r0','stanceTime','duty'};
+if isfield(overrides,'flightTime')
+ flight=overrides.flightTime;
+ validateattributes(flight,{'numeric'},{'row','numel',3,'real','finite','positive'});
+ assert(flight(1)<flight(3) && flight(3)<flight(2),...
+  'flightTime must contain [lower, upper, initial] with lower < initial < upper.');
+ assert(isfield(overrides,'adaptiveSwing') && overrides.adaptiveSwing,...
+  'flightTime specifies the full alternating-leg swing and requires adaptiveSwing=true.');
+ overrides.swingLower=flight(1); overrides.swingUpper=flight(2);
+ overrides.swingReference=flight(3);
+ overrides=rmfield(overrides,'flightTime');
+end
 for j=1:numel(basic)
  name=basic{j};
  if ~isfield(overrides,name), continue; end
@@ -49,7 +61,7 @@ cfg.objectiveKind=char(cfg.objectiveKind);
 if ~ismember(cfg.objectiveKind,{'speed_cot_targets','speed_cot_tradeoff','speed_target_min_cot','maximize_speed'})
  error('EFLM:ObjectiveKind','Unknown objectiveKind: %s',cfg.objectiveKind);
 end
-for name={'controlCount','broadStarts','localStarts','narrowCenterCount','save_interval','nodes','narrowNodes','finalNodes','parallelWorkers','startMaxAttempts'}
+for name={'controlCount','broadStarts','localStarts','narrowCenterCount','save_interval','swingCheckInterval','nodes','narrowNodes','finalNodes','parallelWorkers','startMaxAttempts'}
  validateattributes(cfg.(name{1}),{'numeric'},{'scalar','finite','integer','positive'});
 end
 assert(cfg.controlCount>=4 && min([cfg.nodes cfg.narrowNodes cfg.finalNodes])>=3,'Invalid discretization.');
@@ -61,11 +73,12 @@ p.m=p.m*cfg.legCount;
 if ~cfg.springEnabled, cfg.model='stage1_point_mass_rigid'; end
 validateattributes(cfg.minimumInteriorSpringDisplacement,{'numeric'},{'scalar','real','finite','>=',0,'<=',p.smax});
 if any(cfg.lower>=cfg.upper) || any(cfg.initial<cfg.lower | cfg.initial>cfg.upper) || ...
- cfg.lower(1)<=0 || cfg.lower(3)<=0 || cfg.lower(4)<=0 || cfg.lower(5)<=0 || cfg.upper(5)>=1 || ...
- cfg.upper(4)/cfg.lower(5)<cfg.minGaitDuration
+ cfg.lower(1)<=0 || cfg.lower(3)<=0 || cfg.lower(4)<=0 || ...
+ (~cfg.adaptiveSwing && (cfg.lower(5)<=0 || cfg.upper(5)>=1)) || ...
+ (~cfg.adaptiveSwing && cfg.upper(4)/cfg.lower(5)<cfg.minGaitDuration)
  error('EFLM:Bounds','Invalid basic/timing bounds.');
 end
-if cfg.initial(4)/cfg.initial(5)<cfg.minGaitDuration
+if ~cfg.adaptiveSwing && cfg.initial(4)/cfg.initial(5)<cfg.minGaitDuration
  error('EFLM:Bounds','Initial stanceTime/duty must meet minGaitDuration.');
 end
 n=cfg.controlCount-2;
@@ -88,7 +101,7 @@ end
 cfg.index=struct('r0',3,'stanceTime',4,'fx',6:5+n,'fz',6+n:5+2*n);
 cfg.variableNames=basic;
 cfg.variableNames{4}='T_st';
-if cfg.adaptiveSwing, cfg.variableNames{5}='swingTime'; end
+if cfg.adaptiveSwing, cfg.variableNames{5}='flightTime'; end
 for j=1:n, cfg.variableNames{end+1}=sprintf('FxControl%d',j); end
 for j=1:n, cfg.variableNames{end+1}=sprintf('FzShapeControl%d',j); end
 op=spline_operators(cfg.controlCount,1); w=op.I(2:end-1);

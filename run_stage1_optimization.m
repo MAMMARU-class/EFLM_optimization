@@ -4,7 +4,8 @@ function [result,folder]=run_stage1_optimization(overrides)
 % broadStarts, localStarts and narrowCenterCount can be changed.
 % Use finishBroadEarly=true to continue from completed broad chunks.
 if nargin<1 || (isstruct(overrides) && isscalar(overrides) && ...
-        (isfield(overrides,'springEnabled') || isfield(overrides,'legCount') || isfield(overrides,'adaptiveSwing')) && ...
+        (isfield(overrides,'springEnabled') || isfield(overrides,'legCount') || ...
+         isfield(overrides,'adaptiveSwing') || isfield(overrides,'flightTime')) && ...
         (~isfield(overrides,'resumeFolder') || isempty(overrides.resumeFolder)))
     requested=struct;
     if nargin>0, requested=overrides; end
@@ -14,17 +15,19 @@ if nargin<1 || (isstruct(overrides) && isscalar(overrides) && ...
     overrides.thetaL = deg2rad([25,50,30]);   % initial leg angle [rad]
     overrides.r0 = [0.22,0.30,0.26];          % initial leg length [m]
     overrides.stanceTime = [0.001,0.20,0.10];  % independent stance time [s]
-    overrides.duty = [0.10,0.50,0.50];        % D = T_st / T
+    overrides.flightTime = [0.001,0.20,0.10]; % one leg's swing time [lower, upper, initial], s
     overrides.minGaitDuration = 0.002;        % minimum T_st + T_fl [s]
 
     % Both axes use the same basis and zero endpoint forces.
     overrides.controlCount = 11;
+    overrides.simplifiedSwingStarts = 500;
     % mu=0.4 in robot_parameters; Fx limits follow the vertical controls.
 
-    overrides.broadStarts = 300000;
+    overrides.broadStarts = 500000;
     overrides.localStarts = 10000;           % starts per narrow search box
     overrides.narrowCenterCount = 3;         % maximum number of disjoint narrow boxes
     overrides.save_interval = 2000;          % completed starts per checkpoint
+    overrides.swingCheckInterval = 5000;    % completed starts per swing check
     overrides.resumeFolder = '';
     overrides.nodes = 121;                   % broad stance evaluation nodes
     overrides.narrowNodes = 1201;
@@ -55,9 +58,6 @@ if nargin<1 || (isstruct(overrides) && isscalar(overrides) && ...
     overrides.springEnabled = true;         % false fixes the spring link at its reference length
     overrides.legCount = 2;                  % 1 or 2; two legs double the model mass
     overrides.adaptiveSwing = true;         % enable with legCount=2
-    overrides.swingLower = 0.001;             % absolute swing-time lower bound [s]
-    overrides.swingUpper = 0.20;
-    overrides.swingReference = 0.10;
     for name=fieldnames(requested)'
         overrides.(name{1})=requested.(name{1});
     end

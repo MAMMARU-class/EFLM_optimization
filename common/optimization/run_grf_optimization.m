@@ -30,10 +30,39 @@ if isempty(resumeFolder)
  end
 else
  saved=load(fullfile(resumeFolder,'settings.mat'),'cfg','p'); cfg=saved.cfg; p=saved.p;
+ if isfield(cfg,'adaptiveSwing') && cfg.adaptiveSwing
+  cfg.simplifiedSwingStarts=500;
+ end
  checkpointFolder=fullfile(resumeFolder,'checkpoints');
  narrowPlan=fullfile(checkpointFolder,'narrow_plan.mat');
  narrowStarted=isfile(narrowPlan) || ~isempty(dir(fullfile(checkpointFolder,'narrow_*.mat')));
  updateSettings=false;
+ if ~isfield(cfg,'swingCheckInterval'), cfg.swingCheckInterval=cfg.save_interval; end
+ if isfield(overrides,'swingCheckInterval')
+  interval=overrides.swingCheckInterval;
+  validateattributes(interval,{'numeric'},{'scalar','integer','positive','finite'});
+  if interval~=cfg.swingCheckInterval
+   assert(~narrowStarted,'Change swingCheckInterval before narrow search starts.');
+   keep=0;
+   records=dir(fullfile(checkpointFolder,'broad_*.mat')); endpoints=[];
+   for recordFile=records'
+    if isempty(regexp(recordFile.name,'^broad_\d+\.mat$','once')), continue; end
+    prior=load(fullfile(recordFile.folder,recordFile.name),'record');
+    endpoints(end+1)=prior.record.last; %#ok<AGROW>
+   end
+   if ~isempty(endpoints)
+    boundary=floor(max(0,max(endpoints)-interval)/interval)*interval;
+    keep=max([0 endpoints(endpoints<=boundary)]);
+   end
+   if isfield(overrides,'swingKeepThrough'), keep=overrides.swingKeepThrough; end
+   validateattributes(keep,{'numeric'},{'scalar','integer','nonnegative','finite'});
+   assert(keep==0 || ismember(keep,endpoints),'swingKeepThrough must be a saved checkpoint boundary.');
+   cfg.swingKeepThrough=keep;
+   cfg.swingCheckInterval=interval; updateSettings=true;
+  end
+  overrides=rmfield(overrides,'swingCheckInterval');
+ end
+ if isfield(overrides,'swingKeepThrough'), overrides=rmfield(overrides,'swingKeepThrough'); end
  if isfile(narrowPlan)
   saved=load(narrowPlan,'plan'); cfg.narrowCenterCount=saved.plan.requested;
  end

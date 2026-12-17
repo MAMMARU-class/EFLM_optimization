@@ -4,6 +4,8 @@ if nargin<5, finishBroadEarly=false; end
 lo=cfg.lower; width=cfg.upper-lo; nv=numel(lo); timer=tic;
 adaptive=isfield(cfg,'adaptiveSwing') && cfg.adaptiveSwing;
 swingReference=[]; swingWinner=[]; batchCandidates=[];
+swingReferenceReport=[NaN NaN NaN]; % accepted reference time, mean speed, CoT
+fastestVerifiedSpeed=-Inf; swingCheckStatus='';
 if adaptive
  swingReference=cfg.swingReference;
  root=fileparts(fileparts(fileparts(mfilename('fullpath'))));
@@ -198,10 +200,24 @@ end
  function centers=selectNarrowCenters(winner)
   % Merge candidate pools across chunks. Older checkpoints retain only their winner.
   candidates=winner; r=evaluate(winner); costs=r.objective;
-  for chunk=1:ceil(broadLimit/cfg.save_interval)
-   saved=load(fullfile(checkpoints,sprintf('broad_%05d.mat',chunk)),'record');
+  broadFiles=dir(fullfile(checkpoints,'broad_*.mat'));
+  for broadFile=broadFiles'
+   token=regexp(broadFile.name,'^broad_(\d+)\.mat$','tokens','once');
+   if isempty(token), continue; end
+   chunk=str2double(token{1});
+   saved=load(fullfile(broadFile.folder,broadFile.name),'record');
    record=saved.record;
-   if isfield(record,'narrowCandidates')
+   if record.last>broadLimit, continue; end
+   if adaptive
+    auditFile=fullfile(checkpoints,sprintf('broad_swing_%05d.mat',chunk));
+    if ~isfile(auditFile), continue; end
+    audit=load(auditFile);
+    if isfield(cfg,'swingKeepThrough') && record.last>cfg.swingKeepThrough && ...
+      (~isfield(audit,'interval') || audit.interval~=cfg.swingCheckInterval), continue; end
+    if isempty(audit.accepted), continue; end
+    candidates(end+1,:)=audit.accepted.x;
+    costs(end+1,1)=audit.accepted.stance.objective;
+   elseif isfield(record,'narrowCandidates')
     candidates=[candidates;record.narrowCandidates]; %#ok<AGROW>
     costs=[costs;record.narrowCandidateCosts]; %#ok<AGROW>
    elseif ~isempty(record.x)
@@ -249,9 +265,22 @@ end
    fprintf('%s: %d starts, %d nodes\n',displayLabel,total,cfg.nodes);
   end
   chunk=0;
+  swingPending=zeros(0,nv); swingCheckedThrough=0; latestSaved=0;
+  if adaptive
+   if ~isfield(cfg,'swingCheckInterval'), cfg.swingCheckInterval=cfg.save_interval; end
+   savedRecords=dir(fullfile(checkpoints,[label '_*.mat']));
+   for savedRecord=savedRecords'
+    if isempty(regexp(savedRecord.name,['^' label '_\d+\.mat$'],'once')), continue; end
+    prior=load(fullfile(savedRecord.folder,savedRecord.name),'record');
+    latestSaved=max(latestSaved,prior.record.last);
+   end
+  end
   while completed<searchLimit
    chunk=chunk+1;
    first=completed+1; last=min(first+chunkSize-1,total);
+   if adaptive && first>latestSaved
+    last=min(last,swingCheckedThrough+cfg.swingCheckInterval);
+   end
    path=fullfile(checkpoints,sprintf('%s_%05d.mat',label,chunk));
    if isfile(path)
     saved=load(path,'record'); record=saved.record;
@@ -306,28 +335,56 @@ end
     if adaptive, record.swingCandidates=unique(batchCandidates,'rows','stable'); end
     atomicSave(path,struct('record',record));
    end
-   if adaptive
-    auditPath=fullfile(checkpoints,sprintf('%s_swing_%05d.mat',label,chunk));
-    if isfile(auditPath)
-     savedAudit=load(auditPath,'accepted'); accepted=savedAudit.accepted;
-    else
-     finishProgress();
-     [accepted,swingChecks]=checkSwing(record.swingCandidates);
-     atomicSave(auditPath,struct('accepted',accepted,'checks',swingChecks,'referenceBefore',swingReference));
-    end
-    if ~isempty(accepted)
-     swingReference=lo(5)+accepted.x(5)*width(5);
-     if isempty(swingWinner) || better(accepted.stance,swingWinner.stance), swingWinner=accepted; end
-    end
-   end
-   if ~isempty(record.x)
-    r=evaluate(record.x);
-    if isempty(winner) || better(r,winnerResult), winner=record.x; winnerResult=r; end
-   end
    completed=last; generated=last; feasible=feasible+record.feasibleStarts;
    if isfield(record,'skippedStarts'), skipped=skipped+record.skippedStarts; end
    batchSkipped=0;
    batchCompleted=0; batchFeasible=0;
+   if adaptive
+    swingPending=[swingPending;record.swingCandidates]; %#ok<AGROW>
+    auditPath=fullfile(checkpoints,sprintf('%s_swing_%05d.mat',label,chunk));
+    keepAudit=isfile(auditPath);
+    if isfield(cfg,'swingKeepThrough') && strcmp(label,'broad')
+     if keepAudit && last>cfg.swingKeepThrough
+      auditMetadata=load(auditPath,'interval');
+      keepAudit=isfield(auditMetadata,'interval') && auditMetadata.interval==cfg.swingCheckInterval;
+     end
+    end
+    due=last-swingCheckedThrough>=cfg.swingCheckInterval || last==searchLimit || ...
+     (last==latestSaved && last>swingCheckedThrough);
+    accepted=[];
+    if keepAudit
+     savedAudit=load(auditPath,'accepted'); accepted=savedAudit.accepted;
+    elseif due && last>=latestSaved
+     [accepted,swingChecks]=checkSwing(unique(swingPending,'rows','stable'));
+     atomicSave(auditPath,struct('accepted',accepted,'checks',swingChecks,...
+      'referenceBefore',swingReference,'first',swingCheckedThrough+1,'last',last,'interval',cfg.swingCheckInterval));
+    end
+    checked=keepAudit || (due && last>=latestSaved);
+    if checked
+     swingCheckedThrough=last; swingPending=zeros(0,nv);
+    end
+    if checked && ~isempty(accepted)
+     acceptedTime=lo(5)+accepted.x(5)*width(5);
+     acceptedSpeed=accepted.stance.body.speed;
+     if acceptedSpeed>fastestVerifiedSpeed || acceptedTime<swingReference
+      swingReference=acceptedTime;
+      swingReferenceReport=[acceptedTime acceptedSpeed accepted.stance.cot];
+     end
+     fastestVerifiedSpeed=max(fastestVerifiedSpeed,acceptedSpeed);
+     if isempty(swingWinner) || better(accepted.stance,swingWinner.stance), swingWinner=accepted; end
+    elseif checked
+     swingReference=min(cfg.swingUpper,swingReference+.05*(cfg.upper(5)-cfg.swingLower));
+    end
+   end
+   if adaptive
+    if ~isempty(accepted) && (isempty(winner) || better(accepted.stance,winnerResult))
+     winner=accepted.x; winnerResult=accepted.stance;
+    end
+   elseif ~isempty(record.x)
+    r=evaluate(record.x);
+    if isempty(winner) || better(r,winnerResult), winner=record.x; winnerResult=r; end
+   end
+   swingCheckStatus='';
    elapsed=elapsed+record.elapsed; solverTotal=solverTotal+record.localSolverTotal;
    solverSuccess=solverSuccess+record.localSolverSuccess; solutions=solutions+record.solutions;
    showProgress(displayLabel,searchLimit);
@@ -355,15 +412,17 @@ end
   end
  end
  function [accepted,checks]=checkSwing(candidates)
-  accepted=[]; speeds=-inf(size(candidates,1),1);
+  accepted=[]; costs=inf(size(candidates,1),1);
   checks=struct('simplifiedTried',0,'simplifiedPassed',0,'multibodyPassed',0);
   for i=1:size(candidates,1)
    candidate=evaluate(candidates(i,:));
-   if candidate.success, speeds(i)=candidate.body.speed; end
+   if candidate.success, costs(i)=candidate.objective; end
   end
-  [~,order]=sort(speeds,'descend');
-  for i=order(:)'
-   if ~isfinite(speeds(i)), break; end
+  [~,order]=sort(costs,'ascend');
+  order=order(1:min(10,numel(order)));
+  for rank=1:numel(order)
+   i=order(rank);
+   if ~isfinite(costs(i)), break; end
    try
     dense=sim_cycle_stage1_point_mass(lo+candidates(i,:).*width,p,tab,cfg,cfg.finalNodes);
    catch failure
@@ -373,6 +432,10 @@ end
    if ~dense.success || dense.maxViolation>cfg.constraintTolerance, continue; end
    xPhysical=lo+candidates(i,:).*width;
    if xPhysical(5)<=xPhysical(4), continue; end
+   swingCheckStatus=sprintf('swing check %d/%d | speed %.6g m/s | CoT %.6g',...
+    rank,min(10,nnz(isfinite(costs))),dense.body.speed,dense.cot);
+   showProgress(progressLabel,progressTotal);
+   drawnow;
    swing=stage1_candidate_swing(dense,p,cfg);
    checks.simplifiedTried=checks.simplifiedTried+1;
    if ~isempty(swing.simplified) && swing.simplified.valid
@@ -396,6 +459,11 @@ end
   if stage==2 && skipCount>0
    line=strrep(line,'optimized [','processed [');
    line=sprintf('%s | skipped %d',line,skipCount);
+  end
+  if ~isempty(swingCheckStatus)
+   line=sprintf('%s | T_sw_ref %.6g s | %s',line,swingReference,swingCheckStatus);
+  elseif adaptive
+   line=sprintf('%s | T_sw_ref %.6g s | speed %.6g m/s | CoT %.6g',line,swingReferenceReport);
   end
   writeProgressLine(line);
  end
