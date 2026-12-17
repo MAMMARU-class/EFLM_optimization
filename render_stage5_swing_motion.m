@@ -1,5 +1,4 @@
 function render_stage5_swing_motion(folder)
-% Render a saved Stage 5 swing over the corresponding Stage 4 stance.
-saved=load(fullfile(folder,'result.mat'),'result');
-render_stage4_torque_outputs(saved.result.stanceFolder,saved.result.simplified,folder);
+% Render four alternating steps, with the simplified swing shown as rods.
+render_swing_four_steps(folder,5);
 end

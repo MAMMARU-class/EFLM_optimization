@@ -1,56 +1,80 @@
-function [result,folder]=run_stage6_swing_optimization(stage5Folder,maxIterations,warmFile,matchFootAcceleration)
-% Optimize multibody swing with the Stage 5 foot trajectory as the seed.
+function [result,folder]=run_stage6_swing_optimization(stage5Folder,maxIterations,warmFile,matchFootAcceleration,allowLegacySource)
+% Optimize multibody swing from a saved Stage 5 foot trajectory.
+% run_stage6_swing_optimization(stage5Folder,struct('allowLegacySource',true))
+root=fileparts(mfilename('fullpath'));
 if nargin<1 || isempty(stage5Folder)
- root=fileparts(mfilename('fullpath'));
- stage5Folder=fullfile(root,'_logs','stage5_swing','20261215_182954_142');
+ candidates=dir(fullfile(root,'_logs','stage5_swing','20*'));
+ candidates=candidates([candidates.isdir]);
+ [~,order]=sort([candidates.datenum],'descend');
+ stage5Folder='';
+ for i=order
+  candidate=fullfile(candidates(i).folder,candidates(i).name);
+  if ~isfile(fullfile(candidate,'result.mat')), continue; end
+  saved=load(fullfile(candidate,'result.mat'),'result');
+  if isfield(saved.result,'simplified') && saved.result.simplified.valid
+   stage5Folder=candidate; break
+  end
+ end
+ assert(~isempty(stage5Folder),'No valid Stage 5 result was found.');
 end
-if nargin<2, maxIterations=100; end
-if nargin<4, matchFootAcceleration=true; end
+if nargin<2 || isempty(maxIterations), maxIterations=100; end
+if isstruct(maxIterations)
+ options=maxIterations;
+ defaults=struct('maxIterations',100,'warmFile','','matchFootAcceleration',true,...
+  'matchFootVelocity',true,'allowLegacySource',false,'matchTorqueRate',true);
+ defaults.feasibilityFirst=false;
+ for name=fieldnames(options)'
+  assert(isfield(defaults,name{1}),'Unknown Stage 6 option: %s',name{1});
+  defaults.(name{1})=options.(name{1});
+ end
+ maxIterations=defaults.maxIterations;
+ warmFile=defaults.warmFile;
+ matchFootAcceleration=defaults.matchFootAcceleration;
+ matchFootVelocity=defaults.matchFootVelocity;
+ allowLegacySource=defaults.allowLegacySource;
+ matchTorqueRate=defaults.matchTorqueRate;
+ feasibilityFirst=defaults.feasibilityFirst;
+else
+ if nargin<3, warmFile=''; end
+ if nargin<4, matchFootAcceleration=true; end
+ if nargin<5, allowLegacySource=false; end
+ matchTorqueRate=true;
+ matchFootVelocity=true;
+ feasibilityFirst=false;
+end
+validateattributes(maxIterations,{'numeric'},{'scalar','integer','nonnegative','finite'});
 seed=load(fullfile(stage5Folder,'result.mat'),'result');
 assert(seed.result.simplified.valid,'Stage 6 requires a geometrically valid Stage 5 swing.');
 assert(seed.result.controlCount==size(seed.result.simplified.controls,1),...
  'Stage 5 control count does not match the saved spline.');
+source=load(fullfile(seed.result.stanceFolder,'result.mat'),'result');
+merged=isfield(source.result.parameters,'springMassMergedIntoL2') && ...
+ source.result.parameters.springMassMergedIntoL2;
+assert(merged || allowLegacySource,...
+ 'This Stage 5 result uses the original spring mass model. Set allowLegacySource=true to match it.');
 warm=seed.result;
-if nargin>=3 && ~isempty(warmFile)
+if ~isempty(warmFile)
  prior=load(warmFile,'result');
  warm=prior.result;
  assert(~warm.jointOptimization && warm.controlCount==seed.result.controlCount && ...
   isequal(warm.simplified.controls,seed.result.simplified.controls),...
   'Resume from a Stage 6 result produced from the same Stage 5 spline.');
 end
-[result,folder]=run_stage4_swing_optimization(seed.result.stanceFolder,maxIterations,false,warm,[],matchFootAcceleration);
+modelName='merged spring mass';
+if ~merged, modelName='original spring mass'; end
+fprintf('Stage 6 starting | Stage 5: %s | source model: %s | iterations: %d\n',...
+ stage5Folder,modelName,maxIterations);
+[result,folder]=run_stage4_swing_optimization(seed.result.stanceFolder,maxIterations,false,warm,[],...
+ matchFootAcceleration,struct('allowLegacySource',allowLegacySource,...
+ 'matchTorqueRate',matchTorqueRate,'matchFootVelocity',matchFootVelocity,...
+ 'feasibilityFirst',feasibilityFirst));
 result.stage=6;
 result.stage5Folder=stage5Folder;
-result.endpointCompatibility=checkEndpointCompatibility(seed.result.stanceFolder);
+result.stanceSpringDisplacementAtBoundary=source.result.final.spring([1,end],1);
 save(fullfile(folder,'result.mat'),'result');
+fprintf('Stage 6 complete | valid %d | max violation %.9g | %s\n',...
+ result.swingConstraintsSatisfied,result.maxViolation,folder);
+if result.swingConstraintsSatisfied
+ render_stage6_swing_motion(folder);
 end
-
-function compatibility=checkEndpointCompatibility(stanceFolder)
-% At a fixed toe acceleration, spring acceleration is the one free direction.
-saved=load(fullfile(stanceFolder,'result.mat'),'result');
-stance=saved.result.final;
-p=saved.result.parameters;
-indices=[1;size(stance.state,1)];
-force=zeros(2,2); passiveCompatibleJump=zeros(2,2); minimumResidual=zeros(2,1);
-accelerationJump=zeros(2,2);
-for i=1:2
- j=indices(i);
- [~,reaction,~,terms]=torque_dynamics_stage4(stance.state(j,1:12)',stance.tau(j,:),p);
- force(i,:)=reaction(1:2);
- toeJacobian=terms.toeJacobian(:,4:6);
- map=[toeJacobian;terms.springJacobian(4:6)];
- direction=terms.mass(4:6,4:6)*(map\[0;0;1]);
- generalizedForce=toeJacobian'*force(i,:)';
- accelerationJump(i,:)=(-toeJacobian*(terms.mass(4:6,4:6)\generalizedForce))';
- minimumResidual(i)=norm(generalizedForce-direction*(direction\generalizedForce));
- if abs(direction(3))>eps(norm(direction))
-  corrected=generalizedForce-direction*(generalizedForce(3)/direction(3));
-  passiveCompatibleJump(i,:)=corrected(1:2)';
- else
-  passiveCompatibleJump(i,:)=NaN;
- end
-end
-compatibility=struct('phase',{{'touchdown','liftoff'}},'stanceForce',force,...
- 'passiveCompatibleMotorTorqueJump',passiveCompatibleJump,'minimumGeneralizedTorqueResidual',minimumResidual,...
- 'footAccelerationJumpForMatchingTorque',accelerationJump);
 end
