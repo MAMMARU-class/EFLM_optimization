@@ -5,7 +5,8 @@ function [result,folder]=run_stage1_optimization(overrides)
 % Use finishBroadEarly=true to continue from completed broad chunks.
 if nargin<1 || (isstruct(overrides) && isscalar(overrides) && ...
         (isfield(overrides,'springEnabled') || isfield(overrides,'legCount') || ...
-         isfield(overrides,'adaptiveSwing') || isfield(overrides,'flightTime')) && ...
+         isfield(overrides,'adaptiveSwing') || isfield(overrides,'flightTime') || ...
+         isfield(overrides,'diagnosticLogging')) && ...
         (~isfield(overrides,'resumeFolder') || isempty(overrides.resumeFolder)))
     requested=struct;
     if nargin>0, requested=overrides; end
@@ -14,9 +15,8 @@ if nargin<1 || (isstruct(overrides) && isscalar(overrides) && ...
     overrides.vx0 = [3.5, 7.0, 4.0];          % initial horizontal speed [m/s]
     overrides.thetaL = deg2rad([25,50,30]);   % initial leg angle [rad]
     overrides.r0 = [0.22,0.30,0.26];          % initial leg length [m]
-    overrides.stanceTime = [0.001,0.20,0.10];  % independent stance time [s]
-    overrides.flightTime = [0.001,0.20,0.10]; % one leg's swing time [lower, upper, initial], s
-    overrides.minGaitDuration = 0.002;        % minimum T_st + T_fl [s]
+    overrides.stanceTime = [0.001,0.15,0.10];  % independent stance time [s]
+    overrides.flightTime = [0.001,0.15,0.05]; % ballistic T_fl [lower, upper, reference], s
 
     % Both axes use the same basis and zero endpoint forces.
     overrides.controlCount = 11;
@@ -28,6 +28,7 @@ if nargin<1 || (isstruct(overrides) && isscalar(overrides) && ...
     overrides.narrowCenterCount = 3;         % maximum number of disjoint narrow boxes
     overrides.save_interval = 2000;          % completed starts per checkpoint
     overrides.swingCheckInterval = 5000;    % completed starts per swing check
+    overrides.initialSwingCheckInterval = 1000; % until the first verified swing
     overrides.resumeFolder = '';
     overrides.nodes = 121;                   % broad stance evaluation nodes
     overrides.narrowNodes = 1201;
@@ -56,6 +57,9 @@ if nargin<1 || (isstruct(overrides) && isscalar(overrides) && ...
     overrides.w2 = 1;
     overrides.video = true;
     overrides.springEnabled = true;         % false fixes the spring link at its reference length
+    overrides.startRecovery = true;         % LSQ -> slack recovery -> performance
+    overrides.startRecoveryIterations = 20;
+    overrides.startTorqueScreen = false;    % repair torque violations instead of redrawing
     overrides.legCount = 2;                  % 1 or 2; two legs double the model mass
     overrides.adaptiveSwing = true;         % enable with legCount=2
     for name=fieldnames(requested)'
@@ -65,7 +69,6 @@ end
 if isfield(overrides,'adaptiveSwing') && isequal(overrides.adaptiveSwing,true) && ...
         (~isfield(overrides,'resumeFolder') || isempty(overrides.resumeFolder))
     if ~isfield(requested,'save_interval'), overrides.save_interval=2000; end
-    if ~isfield(requested,'minGaitDuration'), overrides.minGaitDuration=.002; end
 end
 root=fileparts(mfilename('fullpath'));
 addpath(genpath(fullfile(root,'common')),fullfile(root,'stage1_point_mass'));

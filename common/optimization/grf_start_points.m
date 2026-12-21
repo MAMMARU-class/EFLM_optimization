@@ -4,9 +4,13 @@ function points=grf_start_points(stream,count,cfg,problem,isBroad,isFirst,onGene
 if nargin<7, onGenerated=[]; end
 p=robot_parameters(); lo=cfg.lower; width=cfg.upper-lo;
 adaptive=isfield(cfg,'adaptiveSwing') && cfg.adaptiveSwing;
+flightTiming=adaptive && isfield(cfg,'adaptiveFlightTime') && cfg.adaptiveFlightTime;
 if isfield(cfg,'legCount'), p.m=p.m*cfg.legCount; end
 lb=lo+problem.lb.*width; ub=lo+problem.ub.*width;
+assert(all(lb<=ub),'EFLM:Bounds','Start-generation bounds are empty.');
 op=spline_operators(cfg.controlCount,1); w=op.I(2:end-1);
+screenU=(1-cos(linspace(0,pi,cfg.nodes)'))/2;
+screenOp=spline_operators(cfg.controlCount,screenU);
 points=zeros(count,numel(lo)); seed=lo+problem.x0.*width;
 kept=0;
 legLengthRange=[0.16,0.345]; % m; upper limit rounded outward from mechanism reach
@@ -20,10 +24,13 @@ else
  springEnabled=~isfield(cfg,'springEnabled') || cfg.springEnabled;
  toeTable=build_toe_angle_start_table(p,springEnabled);
 end
-for row=1:count
+row=0;
+while row<count
  % Give the selected broad center a chance to repair dense-grid violations.
  seedTimingOK=~adaptive || (seed(5)>seed(4) && (seed(4)+seed(5))/2>=cfg.minGaitDuration);
- if row==1 && isFirst && seedTimingOK && (~isBroad || reachesStance(seed))
+ if flightTiming, seedTimingOK=true; end
+ if row==0 && isFirst && seedTimingOK && (~isBroad || reachesStance(seed))
+  row=row+1;
   kept=kept+1;
   points(kept,:)=problem.x0;
   if ~isempty(onGenerated), onGenerated(row); end
@@ -33,7 +40,10 @@ for row=1:count
  rejected=zeros(1,5); % friction, leg length, toe angle, hip torque, knee torque
  for attempt=1:maxAttempts
   a=lb+rand(stream,1,numel(lo)).*(ub-lb);
-  if adaptive
+  if flightTiming
+   % a(4) and a(5) were sampled independently from their physical bounds.
+   duty=a(4)/(a(4)+a(5));
+  elseif adaptive
    minStance=max(lb(4),2*cfg.minGaitDuration-ub(5));
    maxStance=min(ub(4),ub(5)-1e-8);
    if minStance>maxStance, break; end
@@ -73,7 +83,9 @@ for row=1:count
  end
  if ~accepted
   if ~isBroad || adaptive
-   if ~isempty(onGenerated), onGenerated(row); end
+   % Exhausting a retry block does not consume a requested start.
+   % Continue drawing until this slot has an accepted candidate.
+   drawnow;
    continue;
   end
   % The incumbent is a guaranteed fallback only if it satisfies the new box.
@@ -88,12 +100,15 @@ for row=1:count
   end
  end
  kept=kept+1;
+ row=row+1;
  points(kept,:)=(a-lo)./width;
  if ~isempty(onGenerated), onGenerated(row); end
 end
 points=points(1:kept,:);
  function [inside,failedCheck]=reachesStance(a)
-  trajectory=prescribed_grf_motion(a,p,cfg.nodes,cfg,true,true);
-  [inside,failedCheck]=check_grf_start_geometry(trajectory,p,toeTable,legLengthRange,cfg.constraintTolerance);
+  trajectory=stage1_start_screen_trajectory(a,p,cfg,op,screenOp,screenU);
+  torqueScreen=true;
+  if isfield(cfg,'startTorqueScreen'), torqueScreen=cfg.startTorqueScreen; end
+  [inside,failedCheck]=check_grf_start_geometry(trajectory,p,toeTable,legLengthRange,cfg.constraintTolerance,torqueScreen);
  end
 end

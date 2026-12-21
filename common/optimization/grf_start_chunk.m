@@ -28,6 +28,24 @@ if isfile(path)
     expectedCount>count || size(points,1)~=expectedCount || size(points,2)~=nv
   error('EFLM:ResumeSettings','Start-point chunk does not match settings.');
  end
+ if cfg.layoutVersion==4 && size(points,1)<count
+  missing=count-size(points,1);
+  refillSeed=mod(double(cfg.seed)+double(first)+2000000000,2^32);
+  refillProblem=problem;
+  if ~isBroad
+   refillProblem.lb=max(problem.lb,problem.x0-cfg.narrowStartRadius);
+   refillProblem.ub=min(problem.ub,problem.x0+cfg.narrowStartRadius);
+  end
+  if cfg.useParallel
+   extra=parallel_grf_start_points(refillSeed,missing,cfg,refillProblem,isBroad,false,[]);
+  else
+   refillStream=RandStream('mt19937ar','Seed',refillSeed);
+   extra=grf_start_points(refillStream,missing,cfg,refillProblem,isBroad,false,[]);
+  end
+  points=[points;extra];
+  plannedCount=count; temporary=[path '.tmp'];
+  save(temporary,'points','first','total','plannedCount','-v7'); movefile(temporary,path,'f');
+ end
  onGenerated(last);
  return;
 end
@@ -59,8 +77,13 @@ else
    startProblem.lb=max(problem.lb,problem.x0-cfg.narrowStartRadius);
    startProblem.ub=min(problem.ub,problem.x0+cfg.narrowStartRadius);
   end
-  points=grf_start_points(stream,count,cfg,startProblem,isBroad,first==1,...
-   @(generated)onGenerated(first-1+generated));
+  if cfg.useParallel
+   points=parallel_grf_start_points(seed,count,cfg,startProblem,isBroad,first==1,...
+    @(generated)onGenerated(first-1+generated));
+  else
+   points=grf_start_points(stream,count,cfg,startProblem,isBroad,first==1,...
+    @(generated)onGenerated(first-1+generated));
+  end
  elseif strcmp(label,'broad')
   lo=cfg.lower; width=cfg.upper-lo;
   physical=lo+rand(stream,count,nv).*width;

@@ -3,7 +3,13 @@ function b=prescribed_grf_motion(a,p,n,cfg,positionOnly,includeForces)
 if nargin<5, positionOnly=false; end
 if nargin<6, includeForces=false; end
 ix=cfg.index; v=a(1); angle=a(2); r0=a(3); Ts=a(4); D=a(5);
-if isfield(cfg,'adaptiveSwing') && cfg.adaptiveSwing, D=2*Ts/(Ts+a(5)); end
+if isfield(cfg,'adaptiveSwing') && cfg.adaptiveSwing
+ if isfield(cfg,'adaptiveFlightTime') && cfg.adaptiveFlightTime
+  D=Ts/(Ts+a(5));
+ else
+  D=2*Ts/(Ts+a(5));
+ end
+end
 Tf=Ts*(1/D-1); T=Ts/D;
 cx=[0;a(ix.fx)';0]; cz=[0;a(ix.fz)';0];
 endpoint=spline_operators(cfg.controlCount,1);

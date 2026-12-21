@@ -2,15 +2,35 @@ function [result,folder]=run_stage5_swing_motion(stanceFolder,controlCount,maxIt
 % Generate the simplified swing and render it behind the Stage 4 stance.
 % run_stage5_swing_motion(stanceFolder)
 % run_stage5_swing_motion(stanceFolder,struct('useParallel',false))
-% Numeric second arguments retain the earlier controlCount API.
-defaults=struct('controlCount',21,'maxIterations',100,...
- 'broadStarts',3000,'localStarts',2000,'localRadius',.15,...
- 'nodes',121,'narrowNodes',1201,'seed',20261127,...
- 'useParallel',true,'parallelWorkers',20,'initialSwingFolder','',...
- 'save_interval',100,'resumeCheckpoint','');
-% Optional saved swing seed. Empty generates an initial guess from stance.
-% Set this path here to reuse a known feasible swing for repeated runs.
-% defaults.initialSwingFolder=fullfile('_logs','stage5_swing','20261215_182954_142');
+% Edit the defaults below for ordinary runs. A struct in the second argument
+% overrides individual values; numeric arguments retain the older API.
+defaults=struct;
+
+% Swing trajectory and per-start optimization.
+defaults.controlCount = 21;          % B-spline control points per trajectory
+defaults.maxIterations = 100;        % fmincon iterations for each start
+defaults.feasibilityFirst = false;    % restore constraints before minimizing inertia
+defaults.matchAcceleration = false; % match endpoint position/velocity; leave acceleration free
+
+% MultiStart: broad search, then search around its best candidate.
+defaults.broadStarts = 1000;         % number of broad initial guesses
+defaults.localStarts = 200;         % number of narrow initial guesses
+defaults.localRadius = 0.15;         % narrow perturbation relative to variable scale
+defaults.seed = 20261127;            % random seed for repeatable starts
+
+% Evaluation points along one swing.
+defaults.nodes = 121;                % broad-search evaluation points
+defaults.narrowNodes = 1201;         % narrow-search and final evaluation points
+
+% Parallel execution and checkpointing.
+defaults.useParallel = true;
+defaults.parallelWorkers = 20;       % process workers when useParallel is true
+defaults.save_interval = 100;        % completed starts between checkpoints
+defaults.resumeCheckpoint = '';      % path to a saved search_checkpoint.mat
+
+% Optional saved Stage 5 swing used as the initial trajectory.
+% Empty starts from the Stage 4 stance boundary conditions.
+defaults.initialSwingFolder = '';
 if nargin<1, stanceFolder=[]; end
 if nargin<2 || isempty(controlCount), controlCount=struct; end
 if isstruct(controlCount)

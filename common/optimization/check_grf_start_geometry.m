@@ -1,12 +1,13 @@
-function [inside,failedCheck]=check_grf_start_geometry(trajectory,p,toeTable,legLengthRange,tolerance)
+function [inside,failedCheck]=check_grf_start_geometry(trajectory,p,toeTable,legLengthRange,tolerance,torqueScreen)
 % Screen stance reach and absolute torque before solving equilibrium.
+if nargin<6, torqueScreen=true; end
 failedCheck=2;
 legLength=hypot(trajectory.x,trajectory.z);
 inside=all(legLength>=legLengthRange(1) & legLength<=legLengthRange(2));
 if ~inside, return; end
 moment=trajectory.z.*trajectory.Fx-trajectory.x.*trajectory.Fz;
 torqueLimit=p.tauMax*(1+tolerance);
-inside=all(abs(moment)<=torqueLimit);
+inside=~torqueScreen || all(abs(moment)<=torqueLimit);
 if ~inside, failedCheck=4; return; end
 if isempty(toeTable), return; end
 radialLoad=(trajectory.x.*trajectory.Fx+trajectory.z.*trajectory.Fz)./legLength;
@@ -26,6 +27,7 @@ for node=1:numel(legLength)
   failedCheck=3;
   return;
  end
+ if ~torqueScreen, continue; end
  loads=[radialLoad(node),moment(node)];
  torqueAtLower=toeTable.kneeLower(cellIndex,:).*loads;
  torqueAtUpper=toeTable.kneeUpper(cellIndex,:).*loads;

@@ -1,4 +1,5 @@
-function prepare_optimization_pool(cfg)
+function prepare_optimization_pool(cfg,label)
+if nargin<2, label='MultiStart'; end
 if ~cfg.useParallel, return; end
 validateattributes(cfg.parallelWorkers,{'numeric'},{'scalar','integer','positive','finite'});
 if exist('parpool','file')~=2 || ~license('test','Distrib_Computing_Toolbox')
@@ -19,5 +20,5 @@ f=parfevalOnAll(pool,@path,0,path); wait(f);
 for i=1:numel(f)
  if ~isempty(f(i).Error), throw(f(i).Error); end
 end
-fprintf('MultiStart: %d process workers\n',pool.NumWorkers);
+fprintf('%s: %d process workers\n',label,pool.NumWorkers);
 end

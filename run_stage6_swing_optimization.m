@@ -20,9 +20,14 @@ end
 if nargin<2 || isempty(maxIterations), maxIterations=100; end
 if isstruct(maxIterations)
  options=maxIterations;
- defaults=struct('maxIterations',100,'warmFile','','matchFootAcceleration',true,...
-  'matchFootVelocity',true,'allowLegacySource',false,'matchTorqueRate',true);
- defaults.feasibilityFirst=false;
+ defaults=struct;
+ defaults.maxIterations = 100;          % maximum iterations per solver phase
+ defaults.warmFile = '';               % saved Stage 6 result.mat; empty uses Stage 5
+ defaults.feasibilityFirst = false;    % enable recovery -> cost -> dense validation
+ defaults.matchFootVelocity = true;    % match endpoint foot velocity
+ defaults.matchFootAcceleration = true; % match endpoint foot acceleration
+ defaults.matchTorqueRate = true;      % match torque time derivatives
+ defaults.allowLegacySource = false;   % allow the original spring mass model
  for name=fieldnames(options)'
   assert(isfield(defaults,name{1}),'Unknown Stage 6 option: %s',name{1});
   defaults.(name{1})=options.(name{1});
@@ -64,6 +69,8 @@ modelName='merged spring mass';
 if ~merged, modelName='original spring mass'; end
 fprintf('Stage 6 starting | Stage 5: %s | source model: %s | iterations: %d\n',...
  stage5Folder,modelName,maxIterations);
+fprintf('Stage 6 settings | controls %d | velocity match %d | acceleration match %d | torque-rate match %d | feasibility first %d\n',...
+ seed.result.controlCount,matchFootVelocity,matchFootAcceleration,matchTorqueRate,feasibilityFirst);
 [result,folder]=run_stage4_swing_optimization(seed.result.stanceFolder,maxIterations,false,warm,[],...
  matchFootAcceleration,struct('allowLegacySource',allowLegacySource,...
  'matchTorqueRate',matchTorqueRate,'matchFootVelocity',matchFootVelocity,...
@@ -75,6 +82,7 @@ save(fullfile(folder,'result.mat'),'result');
 fprintf('Stage 6 complete | valid %d | max violation %.9g | %s\n',...
  result.swingConstraintsSatisfied,result.maxViolation,folder);
 if result.swingConstraintsSatisfied
+ fprintf('Stage 6 | rendering plots and four-step STL animation\n');
  render_stage6_swing_motion(folder);
 end
 end

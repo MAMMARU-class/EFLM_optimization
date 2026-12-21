@@ -134,8 +134,13 @@ if isfield(cfg,'layoutVersion') && cfg.layoutVersion==4
   channels=[channels,-toeAngle/pi,(toeAngle-pi)/pi];
  end
  % Ballistic height is concave: its minimum is at a flight endpoint.
- durationConstraints=[(cfg.minGaitDuration-b.T)/cfg.minGaitDuration;...
-  -min(b.flightZ([1 end]))/p.lengthScale];
+ if isfield(cfg,'adaptiveFlightTime') && cfg.adaptiveFlightTime && ...
+    isfield(cfg,'adaptiveSwing') && cfg.adaptiveSwing
+  durationConstraints=[0;-min(b.flightZ([1 end]))/p.lengthScale];
+ else
+  durationConstraints=[(cfg.minGaitDuration-b.T)/cfg.minGaitDuration;...
+   -min(b.flightZ([1 end]))/p.lengthScale];
+ end
 else
  durationConstraints=[(cfg.minimumStance-b.Ts)/cfg.minimumStance;...
   (cfg.minimumFlight-b.Tf)/cfg.minimumFlight];

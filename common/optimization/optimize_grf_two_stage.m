@@ -3,6 +3,7 @@ function result=optimize_grf_two_stage(p,tab,cfg,folder,finishBroadEarly)
 if nargin<5, finishBroadEarly=false; end
 lo=cfg.lower; width=cfg.upper-lo; nv=numel(lo); timer=tic;
 adaptive=isfield(cfg,'adaptiveSwing') && cfg.adaptiveSwing;
+flightTiming=adaptive && isfield(cfg,'adaptiveFlightTime') && cfg.adaptiveFlightTime;
 swingReference=[]; swingWinner=[]; batchCandidates=[];
 swingReferenceReport=[NaN NaN NaN]; % accepted reference time, mean speed, CoT
 fastestVerifiedSpeed=-Inf; swingCheckStatus='';
@@ -21,6 +22,10 @@ lastX=[]; lastR=[]; stage=0; completed=0; feasible=0;
 progressLabel='broad'; progressTotal=0;
 batchCompleted=0; batchFeasible=0; generated=0; lineLength=0;
 skipped=0; batchSkipped=0;
+diagnosticEnabled=isfield(cfg,'diagnosticLogging') && cfg.diagnosticLogging;
+traceFolder=''; traceEvaluations={}; traceSequence=0;
+diagnosticFolder=fullfile(folder,'diagnostics');
+if diagnosticEnabled && ~isfolder(diagnosticFolder), mkdir(diagnosticFolder); end
 try
 if cfg.useParallel
  queue=parallel.pool.DataQueue; afterEach(queue,@receiveStart);
@@ -86,6 +91,10 @@ if adaptive
  timing=zeros(2,nv); timing(:,4:5)=[1 -1;-1 -1];
  problem.Aineq=timing.*width;
  problem.bineq=[-1e-8;-2*cfg.minGaitDuration]-timing*lo';
+ if flightTiming
+  problem.Aineq=[];
+  problem.bineq=[];
+ end
 end
 [xg,globalStats]=searchChunks('broad',cfg.broadStarts,problem,broadLimit);
 if isempty(xg), error('EFLM:NoSolution','No broad-stage solution found.'); end
@@ -276,10 +285,17 @@ end
    end
   end
   while completed<searchLimit
+   checkInterval=cfg.save_interval;
+   if adaptive
+    checkInterval=cfg.swingCheckInterval;
+    if isempty(swingWinner) && isfield(cfg,'initialSwingCheckInterval')
+     checkInterval=min(checkInterval,cfg.initialSwingCheckInterval);
+    end
+   end
    chunk=chunk+1;
    first=completed+1; last=min(first+chunkSize-1,total);
    if adaptive && first>latestSaved
-    last=min(last,swingCheckedThrough+cfg.swingCheckInterval);
+    last=min(last,swingCheckedThrough+checkInterval);
    end
    path=fullfile(checkpoints,sprintf('%s_%05d.mat',label,chunk));
    if isfile(path)
@@ -287,7 +303,11 @@ end
     allowedTotal=total;
     if strcmp(label,'broad'), allowedTotal=[total checkpointBroadTotal]; end
     if strcmp(label,'broad')
-     matches=record.first==first && record.last==last && ismember(record.total,allowedTotal);
+     % Adaptive swing checks can end a saved chunk before save_interval.
+     % Its recorded end, rather than a newly planned chunk end, defines
+     % where the next resumed chunk starts.
+     matches=record.first==first && record.last>=first && ...
+      record.last<=last && ismember(record.total,allowedTotal);
     else
      matches=record.first==first && record.last>=first;
     end
@@ -299,10 +319,18 @@ end
     chunkClock=tic; batchCompleted=0; batchFeasible=0; batchCandidates=zeros(0,nv);
     showGeneration(displayLabel,first-1,searchLimit);
     chunkCfg=cfg; chunkCfg.startChunkFirst=first;
+    chunkCfg.save_interval=last-first+1;
     chunkProblem=baseProblem;
     if adaptive
+    if flightTiming
+     flightLower=max(cfg.swingLower,.8*swingReference);
+     flightUpper=swingReference+(cfg.swingUpper-swingReference)/2;
+     chunkProblem.lb(5)=max(chunkProblem.lb(5),(flightLower-lo(5))/width(5));
+     chunkProblem.ub(5)=min(chunkProblem.ub(5),(flightUpper-lo(5))/width(5));
+    else
      chunkProblem.lb(5)=max(chunkProblem.lb(5),max(cfg.swingLower,.8*swingReference)/width(5));
      chunkProblem.ub(5)=min(chunkProblem.ub(5),(swingReference+cfg.swingUpper)/(2*width(5)));
+    end
      chunkProblem.x0=max(chunkProblem.lb,min(chunkProblem.ub,chunkProblem.x0));
     end
     points=grf_start_chunk(checkpoints,label,chunk,total,chunkCfg,chunkProblem,...
@@ -314,10 +342,26 @@ end
      x=[]; ss=[];
      out=struct('localSolverTotal',0,'localSolverSuccess',0);
     else
+     if isfield(cfg,'startRecovery') && cfg.startRecovery
+      [x,out,ss,recoveryRecords]=run_recovered_grf_starts(chunkProblem,points,cfg,queue);
+      if ~cfg.useParallel
+       for trialIndex=1:numel(recoveryRecords)
+        rr=recoveryRecords{trialIndex}; receiveStart([double(rr.feasible),rr.X]);
+       end
+      end
+      atomicSave(fullfile(checkpoints,sprintf('%s_recovery_%05d.mat',label,chunk)),...
+       struct('records',{recoveryRecords}));
+     else
      chunkProblem.x0=points(1,:);
      [x,~,~,out,ss]=run(ms,chunkProblem,CustomStartPointSet(points));
+     end
     end
     if cfg.useParallel, drawnow; end % Deliver completed worker messages before saving.
+    if diagnosticEnabled
+     solverRecord=struct('label',label,'first',first,'last',last,'output',out,'solutions',ss);
+     diagnosticPath=[tempname(diagnosticFolder) '.mat'];
+     save(diagnosticPath,'solverRecord','-v7.3');
+    end
     record=struct('first',first,'last',last,'total',total,'x',x,...
      'elapsed',toc(chunkClock),'localSolverTotal',out.localSolverTotal,...
      'localSolverSuccess',out.localSolverSuccess,'solutions',numel(ss),...
@@ -349,7 +393,7 @@ end
       keepAudit=isfield(auditMetadata,'interval') && auditMetadata.interval==cfg.swingCheckInterval;
      end
     end
-    due=last-swingCheckedThrough>=cfg.swingCheckInterval || last==searchLimit || ...
+    due=last-swingCheckedThrough>=checkInterval || last==searchLimit || ...
      (last==latestSaved && last>swingCheckedThrough);
     accepted=[];
     if keepAudit
@@ -357,7 +401,7 @@ end
     elseif due && last>=latestSaved
      [accepted,swingChecks]=checkSwing(unique(swingPending,'rows','stable'));
      atomicSave(auditPath,struct('accepted',accepted,'checks',swingChecks,...
-      'referenceBefore',swingReference,'first',swingCheckedThrough+1,'last',last,'interval',cfg.swingCheckInterval));
+      'referenceBefore',swingReference,'first',swingCheckedThrough+1,'last',last,'interval',checkInterval));
     end
     checked=keepAudit || (due && last>=latestSaved);
     if checked
@@ -372,8 +416,6 @@ end
      end
      fastestVerifiedSpeed=max(fastestVerifiedSpeed,acceptedSpeed);
      if isempty(swingWinner) || better(accepted.stance,swingWinner.stance), swingWinner=accepted; end
-    elseif checked
-     swingReference=min(cfg.swingUpper,swingReference+.05*(cfg.upper(5)-cfg.swingLower));
     end
    end
    if adaptive
@@ -393,8 +435,31 @@ end
   stats=struct('starts',solverTotal,'successfulStarts',solverSuccess,...
    'distinctSolutions',solutions,'feasibleStarts',feasible,'skippedStarts',skipped,'elapsed',elapsed);
  end
- function stop=recordStart(x,~,state)
+ function stop=recordStart(x,optimValues,state)
   stop=false;
+  if diagnosticEnabled
+   if strcmp(state,'init')
+    traceFolder=tempname(diagnosticFolder); mkdir(traceFolder);
+    traceEvaluations={}; traceSequence=0;
+    metadata=struct('settings',cfg,'parameters',p,'label',progressLabel,...
+     'normalizedInitial',x,'physicalInitial',lo+x(:)'.*width,...
+     'startedAt',char(datetime('now')));
+    save(fullfile(traceFolder,'metadata.mat'),'metadata','-v7.3');
+    lastX=[]; lastR=[];
+    r=evaluate(x); %#ok<NASGU>
+    if isempty(traceEvaluations)
+     traceEvaluations={struct('x',x,'result',diagnosticResult(r))};
+    end
+   end
+   if ~isempty(traceFolder)
+    traceSequence=traceSequence+1;
+    entry=struct('state',state,'optimValues',optimValues,'x',x,...
+     'evaluations',{traceEvaluations});
+    save(fullfile(traceFolder,sprintf('iteration_%06d.mat',traceSequence)),'entry','-v7.3');
+    traceEvaluations={};
+   end
+   if strcmp(state,'done'), traceFolder=''; end
+  end
   if ~strcmp(state,'done') || stage<1 || stage>2, return; end
   r=evaluate(x); isFeasible=r.success && r.maxViolation<=cfg.constraintTolerance;
   if cfg.useParallel && ~isempty(getCurrentTask())
@@ -419,10 +484,15 @@ end
    if candidate.success, costs(i)=candidate.objective; end
   end
   [~,order]=sort(costs,'ascend');
-  order=order(1:min(10,numel(order)));
-  for rank=1:numel(order)
+  order=order(isfinite(costs(order)));
+  order=order(1:min(50,numel(order)));
+  for batchFirst=1:5:numel(order)
+   ranks=batchFirst:min(batchFirst+4,numel(order));
+   denseBatch=cell(numel(ranks),1); results=cell(numel(ranks),1);
+   for task=1:numel(ranks)
+    rank=ranks(task);
    i=order(rank);
-   if ~isfinite(costs(i)), break; end
+   if ~isfinite(costs(i)), continue; end
    try
     dense=sim_cycle_stage1_point_mass(lo+candidates(i,:).*width,p,tab,cfg,cfg.finalNodes);
    catch failure
@@ -431,39 +501,53 @@ end
    end
    if ~dense.success || dense.maxViolation>cfg.constraintTolerance, continue; end
    xPhysical=lo+candidates(i,:).*width;
-   if xPhysical(5)<=xPhysical(4), continue; end
+   if ~flightTiming && xPhysical(5)<=xPhysical(4), continue; end
    swingCheckStatus=sprintf('swing check %d/%d | speed %.6g m/s | CoT %.6g',...
-    rank,min(10,nnz(isfinite(costs))),dense.body.speed,dense.cot);
+    rank,numel(order),dense.body.speed,dense.cot);
    showProgress(progressLabel,progressTotal);
    drawnow;
-   swing=stage1_candidate_swing(dense,p,cfg);
-   checks.simplifiedTried=checks.simplifiedTried+1;
-   if ~isempty(swing.simplified) && swing.simplified.valid
-    checks.simplifiedPassed=checks.simplifiedPassed+1;
+   denseBatch{task}=dense;
    end
-   if swing.valid
-    checks.multibodyPassed=1;
-    accepted=struct('x',candidates(i,:),'stance',dense,'swing',swing);
-    return;
+   batchCfg=cfg; batchCfg.useParallel=false;
+   workers=0; if cfg.useParallel, workers=min(5,cfg.parallelWorkers); end
+   parfor (task=1:numel(ranks),workers)
+    if ~isempty(denseBatch{task})
+     results{task}=stage1_candidate_swing(denseBatch{task},p,batchCfg);
+    end
+   end
+   for task=1:numel(ranks)
+    swing=results{task};
+    if isempty(swing), continue; end
+    checks.simplifiedTried=checks.simplifiedTried+1;
+    if ~isempty(swing.simplified) && swing.simplified.valid
+     checks.simplifiedPassed=checks.simplifiedPassed+1;
+    end
+    if swing.valid
+     checks.multibodyPassed=1;
+     i=order(ranks(task));
+     accepted=struct('x',candidates(i,:),'stance',denseBatch{task},'swing',swing);
+     return;
+    end
    end
   end
  end
  function showProgress(label,total)
+  referenceLabel='T_sw_ref';
+  if flightTiming, referenceLabel='T_fl_ref'; end
   processed=completed+batchCompleted+batchSkipped; good=feasible+batchFeasible;
   skipCount=skipped+batchSkipped; done=processed-skipCount;
-  fraction=min(1,processed/total); ratio=good/max(1,done); barWidth=20;
+  fraction=min(1,done/total); ratio=good/max(1,done); barWidth=20;
   filled=floor(barWidth*fraction);
   line=sprintf('%s | generated %d/%d | optimized [%s%s] %3.0f%% (%d/%d) | feasible %.1f%% (%d/%d)',...
    label,generated,total,repmat('=',1,filled),repmat(' ',1,barWidth-filled),...
-   100*fraction,processed,total,100*ratio,good,done);
-  if stage==2 && skipCount>0
-   line=strrep(line,'optimized [','processed [');
+   100*fraction,done,total,100*ratio,good,done);
+  if skipCount>0
    line=sprintf('%s | skipped %d',line,skipCount);
   end
   if ~isempty(swingCheckStatus)
-   line=sprintf('%s | T_sw_ref %.6g s | %s',line,swingReference,swingCheckStatus);
+   line=sprintf('%s | %s %.6g s | %s',line,referenceLabel,swingReference,swingCheckStatus);
   elseif adaptive
-   line=sprintf('%s | T_sw_ref %.6g s | speed %.6g m/s | CoT %.6g',line,swingReferenceReport);
+   line=sprintf('%s | %s %.6g s | speed %.6g m/s | CoT %.6g',line,referenceLabel,swingReference,swingReferenceReport(2:3));
   end
   writeProgressLine(line);
  end
@@ -503,6 +587,30 @@ end
     'errorIdentifier',ME.identifier,'errorMessage',ME.message);
   end
   lastX=x; lastR=r;
+  if diagnosticEnabled && ~isempty(traceFolder)
+   costTerms=[NaN NaN];
+   if r.success
+    speed=r.body.speed; cot=r.cot;
+    switch cfg.objectiveKind
+     case 'speed_target_min_cot', costTerms=[cfg.w1*(speed-cfg.targetSpeed)^2,cfg.w2*cot];
+     case 'speed_cot_tradeoff', costTerms=[-cfg.w1*speed/cfg.targetSpeed,cfg.w2*cot/cfg.targetCoT];
+     case 'maximize_speed', costTerms=[-speed^2,0];
+     case 'speed_cot_targets', costTerms=[cfg.w1*((speed-cfg.targetSpeed)/cfg.targetSpeed)^2,cfg.w2*((cot-cfg.targetCoT)/cfg.targetCoT)^2];
+    end
+   end
+   traceEvaluations{end+1}=struct('x',x,'physicalVariables',lo+x(:)'.*width,...
+    'speedCost',costTerms(1),'cotCost',costTerms(2),'result',diagnosticResult(r));
+  end
+ end
+ function compact=diagnosticResult(r)
+  if isfield(cfg,'diagnosticFullResults') && cfg.diagnosticFullResults
+   compact=r; return;
+  end
+  compact=struct;
+  for key={'success','objective','maxViolation','constraintEnvelope','errorIdentifier','errorMessage','cot'}
+   if isfield(r,key{1}), compact.(key{1})=r.(key{1}); end
+  end
+  if isfield(r,'body'), compact.speed=r.body.speed; end
  end
  function f=objective(x), r=evaluate(x); f=r.objective; end
  function [c,e]=constraints(x), r=evaluate(x); c=r.constraintEnvelope; e=[]; end

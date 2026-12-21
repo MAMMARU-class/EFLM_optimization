@@ -2,7 +2,8 @@ function [result,folder]=run_stage4_torque_optimization(sourceFolder,maxIteratio
 % Optimize two torque splines with fixed-contact forward dynamics.
 root=fileparts(mfilename('fullpath'));
 if nargin<1 || isempty(sourceFolder), sourceFolder=fullfile(root,'_logs','stage1_point_mass','20261122_170947_000'); end
-if nargin<2, maxIterations=8; end
+if nargin<2 || isempty(maxIterations), maxIterations=200; end
+validateattributes(maxIterations,{'numeric'},{'scalar','integer','nonnegative','finite'});
 if nargin<3, warmFile=''; end
 if nargin<4, adjustGait=true; end
 if nargin<5, count=21; end
@@ -11,8 +12,7 @@ if nargin<7, initialForceZero=true; end
 if nargin<8, referenceWeight=0; end
 if nargin<9, objectiveMode='stage1_tradeoff'; end
 if nargin<10, terminalSpringTolerance=1e-6; end
-if nargin<11, legCount=1; end
-validateattributes(legCount,{'numeric'},{'scalar','integer','>=',1,'<=',2});
+if nargin<11, legCount=[]; end
 validateattributes(terminalSpringTolerance,{'numeric'},{'real','finite','scalar','nonnegative'});
 objectiveMode=validatestring(objectiveMode,{'stage1_tradeoff','saved','match_stage1_speed'});
 validateattributes(referenceWeight,{'numeric'},{'real','finite','scalar','nonnegative'});
@@ -21,6 +21,27 @@ restart=[]; refinement=[];
 addpath(genpath(fullfile(root,'common')),fullfile(root,'stage4_1_multi_body_stance'),fullfile(root,'stage1_point_mass'));
 saved=load(fullfile(sourceFolder,'result.mat'),'result'); seed=saved.result;
 cfg=seed.settings; p=robot_parameters('multi_body_merged_spring');
+p.springEnabled=~isfield(cfg,'springEnabled') || cfg.springEnabled;
+if ~isfield(cfg,'useParallel'), cfg.useParallel=true; end
+if ~isfield(cfg,'parallelWorkers'), cfg.parallelWorkers=20; end
+prepare_optimization_pool(cfg,'Stage 4 parallel finite differences');
+% Keep the selected Stage 1 run's physical search box for recovery and
+% performance, including its minimum-period constraint.
+sourceGaitBounds=[cfg.lower(1:5);cfg.upper(1:5)];
+directFlight=isfield(cfg,'adaptiveSwing') && cfg.adaptiveSwing && ...
+ isfield(cfg,'adaptiveFlightTime') && cfg.adaptiveFlightTime;
+legacySwing=isfield(cfg,'adaptiveSwing') && cfg.adaptiveSwing && ~directFlight;
+minimumFlightTime=seed.final.body.Tf;
+if directFlight
+ cfg.lower(5)=max(cfg.lower(5),minimumFlightTime);
+ assert(cfg.lower(5)<cfg.upper(5),'Stage 1 flight time leaves no Stage 4 search interval.');
+end
+sourceGaitBounds=[cfg.lower(1:5);cfg.upper(1:5)];
+if isempty(legCount)
+ legCount=1;
+ if isfield(cfg,'legCount'), legCount=cfg.legCount; end
+end
+validateattributes(legCount,{'numeric'},{'scalar','integer','>=',1,'<=',2});
 if legCount==2, p=stage4_fixed_swing_parameters(p); end
 cfg.terminalSpringTolerance=terminalSpringTolerance; % m, symmetric about the nominal spring length.
 r=seed.final; b=r.body;
@@ -31,10 +52,6 @@ if strcmp(objectiveMode,'stage1_tradeoff')
 end
 if strcmp(objectiveMode,'match_stage1_speed')
  cfg.targetSpeed=b.speed; cfg.targetCoT=r.cot;
- cfg.upper(1)=max(cfg.upper(1),6);
- cfg.lower(4)=min(cfg.lower(4),.025);
- cfg.lower(5)=min(cfg.lower(5),.10);
- cfg.minGaitDuration=.05;
 end
 sourceTime=b.t; sourceTorque=r.tau; angles=r.angles(1,:)';
 hip0=[b.x(1);b.z(1)]; v0=[b.vx(1);b.vz(1)];
@@ -92,6 +109,18 @@ x0=[reshape(coef/p.tauMax,1,[]),v0(2)];
 lower=[-ones(1,2*count),-4]; upper=[ones(1,2*count),2];
 gaitLower=cfg.lower(1:5); gaitWidth=cfg.upper(1:5)-gaitLower;
 gait0=[v0(1),atan2(-q0(1),q0(2)),norm(q0(1:2)),b.Ts,b.Ts/b.T];
+if directFlight
+ gait0(5)=b.Tf;
+elseif legacySwing
+ gait0(5)=b.Ts+2*b.Tf;
+end
+gaitNames={'vx0 [m/s]','theta_L [rad]','r0 [m]','T_st [s]','Duty'};
+if directFlight, gaitNames{5}='T_fl [s]'; end
+if legacySwing, gaitNames{5}='T_sw [s]'; end
+fprintf('Stage 4 | gait bounds inherited from Stage 1: %s\n',sourceFolder);
+for j=1:5
+ fprintf('  %s: %.9g .. %.9g\n',gaitNames{j},sourceGaitBounds(1,j),sourceGaitBounds(2,j));
+end
 if adjustGait
  x0=[x0,(gait0-gaitLower)./gaitWidth];
  lower=[lower,zeros(1,5)]; upper=[upper,ones(1,5)];
@@ -114,6 +143,11 @@ x0=max(lower,min(upper,x0));
 T=b.T; Ts=b.Ts; Tf=b.Tf;
 forceScale=p.m*p.g; tolerance=1e-5;
 referenceBody=seed.final.body;
+recoverySpeedReference=referenceBody.speed;
+assert(isfinite(recoverySpeedReference) && recoverySpeedReference>0,...
+ 'Recovery requires a positive Stage 1 reference speed.');
+recoveryViolationWeight=100;
+recoverySpeedWeight=1;
 referencePhase=referenceBody.t/referenceBody.Ts;
 referenceForce=griddedInterpolant(referencePhase,[referenceBody.Fx,referenceBody.Fz]/...
  (seed.parameters.m*seed.parameters.g),'pchip','nearest');
@@ -124,30 +158,49 @@ folder=fullfile(root,'_logs','stage4_torque',char(datetime('now','Format','yyyyM
 mkdir(folder);
 checkpointFolder=fullfile(folder,'checkpoints'); mkdir(checkpointFolder);
 phase='recovery';
-save(fullfile(folder,'settings.mat'),'cfg','p','sourceFolder','warmFile','count','knots','q0','v0','T','Ts','Tf','x0','adjustGait','gait0','hardEqualities','initialForceZero','referenceWeight','objectiveMode');
-last=[]; cached=[];
+progressLength=0;
+save(fullfile(folder,'settings.mat'),'cfg','p','sourceFolder','warmFile','count','knots','q0','v0','T','Ts','Tf','x0','adjustGait','gait0','hardEqualities','initialForceZero','referenceWeight','objectiveMode','maxIterations');
+save(fullfile(folder,'settings.mat'),'tolerance','recoveryViolationWeight','recoverySpeedWeight','recoverySpeedReference','-append');
+last=[]; cached=[]; useDenseRecovery=false;
 initial=evaluate(x0);
 save(fullfile(folder,'initial.mat'),'initial');
 bestX=x0; bestResidual=initial.maxViolation;
 denseInitial=calculate(x0,601,true);
 initialFeasible=denseInitial.completed && denseInitial.maxViolation<=tolerance;
-if maxIterations>0 && ~initialFeasible && ~isempty(restart) && initial.maxViolation<.08
- lsOptions=optimoptions('lsqnonlin','Display','iter','MaxIterations',min(12,maxIterations),...
-  'FiniteDifferenceStepSize',1e-5,'FunctionTolerance',1e-12,'StepTolerance',1e-10);
- repaired=lsqnonlin(@restorationResidual,x0,lower,upper,lsOptions);
- check=evaluate(repaired);
- if check.maxViolation<bestResidual, bestX=repaired; bestResidual=check.maxViolation; end
-end
-z0=[bestX,bestResidual];
-options=optimoptions('fmincon','Algorithm','sqp','Display','iter','MaxIterations',max(1,maxIterations),...
- 'ConstraintTolerance',tolerance,'FiniteDifferenceStepSize',2e-5,'MaxFunctionEvaluations',4000,'OutputFcn',@recordCheckpoint);
-clock=tic;
+leastSquaresRecovery=[];
+recoveryStartFeasible=initialFeasible;
 if maxIterations>0 && ~initialFeasible
- [z,~,recoveryFlag,recovery]=fmincon(@(z) z(end),z0,[],[],[],[],...
+ phase='least_squares_recovery'; lsClock=tic;
+ lsOptions=optimoptions('lsqnonlin','Display','off','MaxIterations',min(50,maxIterations),...
+  'UseParallel',cfg.useParallel,...
+  'MaxFunctionEvaluations',max(1000,100*min(50,maxIterations)),'FiniteDifferenceStepSize',1e-5,...
+  'FunctionTolerance',1e-12,'StepTolerance',1e-10,'OutputFcn',@recordCheckpoint);
+ [repaired,resnorm,residual,lsFlag,lsOutput]=lsqnonlin(@restorationResidual,x0,lower,upper,lsOptions);
+ check=evaluate(repaired);
+ if check.completed && check.maxViolation<bestResidual
+  bestX=repaired; bestResidual=check.maxViolation;
+ end
+ bestDense=calculate(bestX,601,true);
+ recoveryStartFeasible=bestDense.completed && bestDense.maxViolation<=tolerance;
+ leastSquaresRecovery=struct('x',repaired,'resnorm',resnorm,'residual',residual,...
+  'exitflag',lsFlag,'output',lsOutput,'elapsed',toc(lsClock),...
+  'final',check,'selectedX',bestX,'selectedDense',bestDense);
+ save(fullfile(folder,'least_squares_recovery.mat'),'leastSquaresRecovery');
+end
+phase='recovery';
+z0=[bestX,bestResidual];
+options=optimoptions('fmincon','Algorithm','sqp','Display','off','MaxIterations',max(1,maxIterations),...
+ 'UseParallel',cfg.useParallel,'ConstraintTolerance',tolerance,...
+ 'StepTolerance',1e-10,'OptimalityTolerance',1e-8,...
+ 'FiniteDifferenceStepSize',2e-5,'MaxFunctionEvaluations',max(4000,100*maxIterations),...
+ 'OutputFcn',@recordCheckpoint);
+clock=tic;
+if maxIterations>0 && ~recoveryStartFeasible
+ [z,~,recoveryFlag,recovery]=fmincon(@recoveryCost,z0,[],[],[],[],...
   [lower,0],[upper,Inf],@relaxed,options);
  x=z(1:end-1);
 else
- x=x0; recovery=[]; recoveryFlag=[];
+ x=bestX; recovery=[]; recoveryFlag=[];
 end
 recoverySeconds=toc(clock);
 recovered=evaluate(x);
@@ -158,6 +211,29 @@ if ~isequal(x,bestX)
  if bestDense.completed && bestDense.maxViolation<dense.maxViolation, x=bestX; dense=bestDense; end
 end
 performance=[]; performanceSeconds=0;
+% A coarse-grid success can still violate constraints on the final grid.
+% Continue recovery on the verification grid from the best dense candidate.
+denseRecovery=[]; useDenseRecovery=false;
+if maxIterations>0 && (~dense.completed || dense.maxViolation>tolerance)
+ phase='dense recovery';
+ useDenseRecovery=true; last=[]; cached=[];
+ bestX=x; bestResidual=dense.maxViolation;
+ denseClock=tic;
+ [z,~,denseFlag,denseOutput]=fmincon(@recoveryCost,[x,bestResidual],[],[],[],[],...
+  [lower,0],[upper,Inf],@relaxed,options);
+ candidate=z(1:end-1); checked=calculate(candidate,601,true);
+ if checked.completed && checked.maxViolation<dense.maxViolation
+  x=candidate; dense=checked;
+ end
+ checked=calculate(bestX,601,true);
+ if checked.completed && checked.maxViolation<dense.maxViolation
+  x=bestX; dense=checked;
+ end
+ denseRecovery=struct('exitflag',denseFlag,'output',denseOutput,'elapsed',toc(denseClock),'final',dense,'x',x);
+ save(fullfile(folder,'dense_recovery.mat'),'denseRecovery');
+ recovered=dense;
+ useDenseRecovery=false; last=[]; cached=[];
+end
 if maxIterations>0 && dense.completed && dense.maxViolation<=tolerance
  recoveredDense=dense; recoveredX=x;
  save(fullfile(folder,'feasible_recovery.mat'),'recoveredDense','recoveredX');
@@ -170,7 +246,6 @@ if maxIterations>0 && dense.completed && dense.maxViolation<=tolerance
  end
  [candidate,~,~,performance]=fmincon(@cost,x,[],[],[],[],...
   performanceLower,performanceUpper,@constraints,options);
- performanceSeconds=toc(clock);
  for fraction=2.^-(0:9)
   trialX=x+fraction*(candidate-x);
   checked=calculate(trialX,601,true);
@@ -180,21 +255,68 @@ if maxIterations>0 && dense.completed && dense.maxViolation<=tolerance
    break;
   end
  end
+ performanceSeconds=toc(clock);
 end
 result=struct('initial',initial,'recovered',recovered,'final',dense,'x',x,'parameters',p,...
  'settings',cfg,'sourceFolder',sourceFolder,'warmFile',warmFile,'recovery',recovery,...
  'recoveryFlag',recoveryFlag,'recoverySeconds',recoverySeconds,'performance',performance,...
  'performanceSeconds',performanceSeconds,'controlCount',count,'adjustGait',adjustGait,'initialForceZero',initialForceZero,'referenceWeight',referenceWeight,'objectiveMode',objectiveMode,'denseInitial',denseInitial,'valid',dense.completed && dense.maxViolation<=tolerance);
+result.leastSquaresRecovery=leastSquaresRecovery;
+result.denseRecovery=denseRecovery;
 save(fullfile(folder,'result.mat'),'result');
 checkpoint=struct('x',result.x,'valid',result.valid,'phase','final');
 save(fullfile(checkpointFolder,'final.mat'),'checkpoint');
 writeOutputs();
+if progressLength>0, fprintf('\n'); progressLength=0; end
+fprintf('Stage 4 | finished | valid %d | max violation %.3g | speed %.6g m/s | CoT %.6g\n',...
+ result.valid,dense.maxViolation,dense.speed,dense.cot);
+if ~isempty(recoveryFlag)
+ fprintf('Stage 4 | recovery exit flag %d | iterations %d | evaluations %d\n',...
+  recoveryFlag,recovery.iterations,recovery.funcCount);
+ if recoveryFlag==-2
+  fprintf('Stage 4 | recovery stopped at an infeasible point; see recovery.mat for the solver message.\n');
+ end
+end
 render_stage4_torque_outputs(folder);
  function stop=recordCheckpoint(y,values,state)
   stop=false;
   current=reshape(y(1:numel(x0)),1,[]);
   trial=evaluate(current);
-  if strcmp(phase,'recovery') && trial.completed && trial.maxViolation<bestResidual
+  limit=max(1,maxIterations); phaseLabel=phase;
+  if strcmp(phase,'least_squares_recovery')
+   limit=min(50,limit); phaseLabel='lsq recovery';
+  end
+  iteration=0;
+  if isfield(values,'iteration'), iteration=values.iteration; end
+  fraction=min(1,iteration/limit); filled=floor(20*fraction);
+  line=sprintf('Stage 4 | %s [%s%s] %3.0f%% | iter %d/%d | max violation %.3g | speed %.6g m/s | CoT %.6g',...
+   phaseLabel,repmat('=',1,filled),repmat(' ',1,20-filled),100*fraction,...
+   iteration,limit,trial.maxViolation,trial.speed,trial.cot);
+  if strcmp(phase,'performance')
+   line=sprintf('%s | cost %.6g',line,trial.objective);
+  end
+  names={'joint angle','motor torque','joint speed','spring upper',...
+   'terminal spring','vertical force','friction','contact position',...
+   'integration duration','minimum period','initial closure'};
+  if isfield(p,'fixedSwing'), names{end+1}='fixed swing clearance'; end
+  names{end+1}='minimum flight time';
+  [violation,worst]=max(trial.c);
+  equality=max(abs(trial.ceq));
+  if trial.completed && trial.maxViolation<=tolerance
+   line=[line ' | feasible'];
+  elseif equality>max(0,violation)
+   line=[line ' | worst: terminal equality'];
+  elseif worst<=numel(names)
+   line=[line ' | worst: ' names{worst}];
+  end
+  if progressLength>0, fprintf('%s',repmat(char(8),1,progressLength)); end
+  padding=max(0,progressLength-numel(line));
+  fprintf('%s%s',line,repmat(' ',1,padding));
+  progressLength=numel(line)+padding;
+  if strcmp(state,'done')
+   fprintf('\n'); progressLength=0;
+  end
+  if ismember(phase,{'recovery','least_squares_recovery','dense recovery'}) && trial.completed && trial.maxViolation<bestResidual
    bestX=current; bestResidual=trial.maxViolation;
   end
   checkpoint=struct('x',current,'solverVariables',y,'values',values,'state',state,'phase',phase);
@@ -206,6 +328,16 @@ render_stage4_torque_outputs(folder);
  function residual=restorationResidual(y)
   check=evaluate(y);
   residual=[max(0,check.nodeConstraints);4*check.ceq];
+ end
+ function value=recoveryCost(y)
+  % Scale slack by the acceptance tolerance and reward normalized speed.
+  % Feasibility is still decided from the original constraint residuals.
+  r=evaluate(y(1:end-1));
+  speedReward=0;
+  if r.completed && isfinite(r.speed)
+   speedReward=recoverySpeedWeight*r.speed/recoverySpeedReference;
+  end
+  value=recoveryViolationWeight*y(end)/tolerance-speedReward;
  end
  function value=cost(y)
   r=evaluate(y); value=r.objective;
@@ -224,6 +356,9 @@ render_stage4_torque_outputs(folder);
  end
  function r=evaluate(y)
   if isequal(y,last), r=cached; return; end
+  if useDenseRecovery
+   r=calculate(y,601,true); cached=r; last=y; return;
+  end
   samples=81;
   if strcmp(objectiveMode,'match_stage1_speed') && hardEqualities, samples=161; end
   r=calculate(y,samples,false); cached=r; last=y;
@@ -234,7 +369,14 @@ render_stage4_torque_outputs(folder);
   vz0=y(2*count+1);
   gait=gait0;
   if adjustGait, gait=gaitLower+y(2*count+2:end).*gaitWidth; end
-  vx0=gait(1); stanceTime=gait(4); period=stanceTime/gait(5); flightTime=period-stanceTime;
+  vx0=gait(1); stanceTime=gait(4);
+  if directFlight
+   flightTime=gait(5); period=stanceTime+flightTime;
+  elseif legacySwing
+   flightTime=(gait(5)-stanceTime)/2; period=stanceTime+flightTime;
+  else
+   period=stanceTime/gait(5); flightTime=period-stanceTime;
+  end
   if adjustGait
    [pose,map,center,closure]=startGeometry(gait);
   else
@@ -287,6 +429,8 @@ render_stage4_torque_outputs(folder);
    c=[c;max(swingClearance)];
    nodes=[nodes;swingClearance];
   end
+  flightLowerResidual=(minimumFlightTime-flightTime)/minimumFlightTime;
+  c=[c;flightLowerResidual]; nodes=[nodes;flightLowerResidual];
   impulse=state(end,13:14);
   verticalMoment=state(end,15);
   heightResidual=vz0*period-p.g*period^2/2+(period*impulse(2)-verticalMoment)/p.m;
@@ -358,7 +502,18 @@ render_stage4_torque_outputs(folder);
   fprintf(fid,'Torque-driven Stage 4 | %d free controls per joint\nValid: %d\nRecovery elapsed [s]: %.9g\nPerformance elapsed [s]: %.9g\n',...
    count,result.valid,recoverySeconds,performanceSeconds);
   fprintf(fid,'Require zero initial reaction: %d\n',initialForceZero);
+  fprintf(fid,'Recovery objective: %.12g * rho / %.12g - %.12g * speed / %.12g\n',...
+   recoveryViolationWeight,tolerance,recoverySpeedWeight,recoverySpeedReference);
+  fprintf(fid,'Minimum flight time from selected Stage 1 solution [s]: %.12g\n',minimumFlightTime);
+  if ~isempty(leastSquaresRecovery)
+   fprintf(fid,'Least-squares recovery exit flag: %d\nLeast-squares recovery elapsed [s]: %.9g\nLeast-squares selected dense violation: %.9g\n',...
+    leastSquaresRecovery.exitflag,leastSquaresRecovery.elapsed,leastSquaresRecovery.selectedDense.maxViolation);
+  end
   fprintf(fid,'Leg count: %d\nSystem mass [kg]: %.9g\n',legCount,p.m);
+  fprintf(fid,'Gait search bounds inherited from Stage 1:\n');
+  for j=1:5
+   fprintf(fid,'%s: %.12g .. %.12g\n',gaitNames{j},sourceGaitBounds(1,j),sourceGaitBounds(2,j));
+  end
   if isfield(p,'fixedSwing')
    fprintf(fid,'Fixed swing angles [deg]: %s\nFixed swing length [m]: %.9g\nMinimum swing toe clearance [m]: %.9g\n',...
     mat2str(rad2deg(p.fixedSwing.angles),7),p.fixedSwing.length,min(r.state(:,2))-p.fixedSwing.length);

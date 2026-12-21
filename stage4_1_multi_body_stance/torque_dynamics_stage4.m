@@ -43,6 +43,8 @@ h=Jc'*(mass.*(bias+repmat([0;p.g],6,1)))...
 s=lengthSpring-p.L3;
 stopOnset=(p.preload/p.springStopCoefficient)^(1/p.stopExponent);
 force=spring_response(max(s,0),p)-p.springStopCoefficient*max(stopOnset-s,0)^p.stopExponent;
+rigid=isfield(p,'springEnabled') && ~p.springEnabled;
+if rigid, force=0; end
 input=-Jlength'*force;
 input(4:5)=input(4:5)+torque(:)+p.jointStopCoefficient*(...
  max(p.jointLower'-q(4:5),0).^p.stopExponent-max(q(4:5)-p.jointUpper',0).^p.stopExponent);
@@ -53,6 +55,12 @@ if nargout>3
   'springJacobian',Jlength,'springBias',unit'*(biasD-biasA)+...
   (norm((JD-JA)*v)^2-(Jlength*v)^2)/lengthSpring);
 end
-value=[M,-H';H,zeros(3)]\[input-h;-biasToe;0];
+constraintBias=[biasToe;0];
+if rigid
+ H=[H;Jlength];
+ springBias=unit'*(biasD-biasA)+(norm((JD-JA)*v)^2-(Jlength*v)^2)/lengthSpring;
+ constraintBias=[constraintBias;springBias+200*(Jlength*v)+10000*s];
+end
+value=[M,-H';H,zeros(size(H,1))]\[input-h;-constraintBias];
 dy=[v;value(1:6)]; loads=value(7:9)'; toePosition=(hip+B+BC+CY)';
 end

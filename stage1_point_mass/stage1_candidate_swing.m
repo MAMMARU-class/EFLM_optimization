@@ -12,7 +12,7 @@ settings=struct('controlCount',11,'nodes',121,...
  'useParallel',cfg.useParallel,'parallelWorkers',cfg.parallelWorkers,'localRadius',.15,...
  'minimumHeight',0,'footMass',1,'weights',[0,0,1],'geometryOnly',true,...
  'geometryMultiStart',true,'matchAcceleration',false,'hipTrajectory',@hipTrajectory,...
- 'quiet',true);
+ 'quiet',true,'feasibilityFirst',true,'recoveryRounds',1);
 result=struct('valid',false,'simplified',[],'multibody',[],'failure','');
 try
  result.simplified=optimize_swing_guess(seed,seed,p,settings);
@@ -22,6 +22,7 @@ try
  leg.linkInertia([1,6])=0;
  settings.multibodyLeg=leg;
  settings.feasibilityFirst=true;
+ settings.recoveryRounds=3;
  % Match the Stage 4 inverse dynamics with prescribed spring displacement.
  settings.broadStarts=1;
  settings.useParallel=false;

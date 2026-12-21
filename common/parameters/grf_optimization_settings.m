@@ -11,9 +11,16 @@ cfg.initial=[1 deg2rad(50) .30 .15 .5];
 cfg.minGaitDuration=.25; cfg.broadStarts=200000; cfg.localStarts=10000;
 cfg.narrowCenterCount=3;
 cfg.springEnabled=true;
+cfg.diagnosticLogging=false; % Compact evaluation and iteration diagnostics per trial.
+cfg.diagnosticFullResults=false; % Opt in to large per-evaluation trajectory records.
+cfg.startRecovery=true;
+cfg.startTorqueScreen=false;
+cfg.startRecoveryIterations=20;
 cfg.legCount=1;
 cfg.adaptiveSwing=false;
-cfg.swingReference=.1; cfg.swingLower=.001;
+cfg.swingReference=.08; cfg.swingLower=.001;
+cfg.adaptiveFlightTime=true;
+cfg.initialSwingCheckInterval=1000;
 cfg.swingUpper=.2;
 cfg.simplifiedSwingStarts=500;
 cfg.multibodySwingStarts=1000;
@@ -33,7 +40,7 @@ if isfield(overrides,'flightTime')
  assert(flight(1)<flight(3) && flight(3)<flight(2),...
   'flightTime must contain [lower, upper, initial] with lower < initial < upper.');
  assert(isfield(overrides,'adaptiveSwing') && overrides.adaptiveSwing,...
-  'flightTime specifies the full alternating-leg swing and requires adaptiveSwing=true.');
+  'flightTime requires adaptiveSwing=true.');
  overrides.swingLower=flight(1); overrides.swingUpper=flight(2);
  overrides.swingReference=flight(3);
  overrides=rmfield(overrides,'flightTime');
@@ -61,13 +68,22 @@ cfg.objectiveKind=char(cfg.objectiveKind);
 if ~ismember(cfg.objectiveKind,{'speed_cot_targets','speed_cot_tradeoff','speed_target_min_cot','maximize_speed'})
  error('EFLM:ObjectiveKind','Unknown objectiveKind: %s',cfg.objectiveKind);
 end
-for name={'controlCount','broadStarts','localStarts','narrowCenterCount','save_interval','swingCheckInterval','nodes','narrowNodes','finalNodes','parallelWorkers','startMaxAttempts'}
+for name={'controlCount','broadStarts','localStarts','narrowCenterCount','save_interval','swingCheckInterval','initialSwingCheckInterval','nodes','narrowNodes','finalNodes','parallelWorkers','startMaxAttempts'}
  validateattributes(cfg.(name{1}),{'numeric'},{'scalar','finite','integer','positive'});
 end
 assert(cfg.controlCount>=4 && min([cfg.nodes cfg.narrowNodes cfg.finalNodes])>=3,'Invalid discretization.');
 validateattributes(cfg.narrowStartRadius,{'numeric'},{'scalar','real','finite','positive','<=',cfg.localRadius});
-validateattributes(cfg.minGaitDuration,{'numeric'},{'scalar','finite','positive'});
+if cfg.adaptiveSwing && cfg.adaptiveFlightTime
+ cfg.minGaitDuration=0; % no minimum cycle duration for direct flight-time search
+else
+ validateattributes(cfg.minGaitDuration,{'numeric'},{'scalar','finite','positive'});
+end
 validateattributes(cfg.springEnabled,{'logical'},{'scalar'});
+validateattributes(cfg.startRecovery,{'logical'},{'scalar'});
+validateattributes(cfg.startTorqueScreen,{'logical'},{'scalar'});
+validateattributes(cfg.diagnosticFullResults,{'logical'},{'scalar'});
+validateattributes(cfg.startRecoveryIterations,{'numeric'},{'scalar','integer','positive','finite'});
+validateattributes(cfg.diagnosticLogging,{'logical'},{'scalar'});
 validateattributes(cfg.legCount,{'numeric'},{'scalar','integer','>=',1,'<=',2});
 p.m=p.m*cfg.legCount;
 if ~cfg.springEnabled, cfg.model='stage1_point_mass_rigid'; end
@@ -90,12 +106,7 @@ if cfg.adaptiveSwing
  for name={'simplifiedSwingStarts','multibodySwingStarts'}
   validateattributes(cfg.(name{1}),{'numeric'},{'scalar','finite','integer','positive'});
  end
- assert(cfg.swingUpper>cfg.lower(4),'Swing upper bound must exceed minimum stance time.');
- cfg.upper(4)=min(cfg.upper(4),cfg.swingUpper);
- cfg.lower(5)=0; cfg.upper(5)=cfg.swingUpper; cfg.initial(5)=cfg.swingReference;
- cfg.initial(4)=max(cfg.lower(4),min(cfg.initial(4),.9*cfg.swingReference));
- assert(cfg.upper(4)+cfg.swingUpper>=2*cfg.minGaitDuration,...
-  'Minimum step duration is incompatible with the stance and swing upper bounds.');
+ cfg.lower(5)=cfg.swingLower; cfg.upper(5)=cfg.swingUpper; cfg.initial(5)=cfg.swingReference;
  cfg.model=[cfg.model '_adaptive_swing'];
 end
 cfg.index=struct('r0',3,'stanceTime',4,'fx',6:5+n,'fz',6+n:5+2*n);
@@ -110,6 +121,9 @@ assert(all(w>0),'Interior basis integrals must be positive.');
 % is ALWAYS |Fx_i|<=mu*Az*fz_i, and is not an independent force restriction.
 minimumDuty=cfg.lower(5);
 if cfg.adaptiveSwing, minimumDuty=2*cfg.lower(4)/(cfg.lower(4)+cfg.swingUpper); end
+if cfg.adaptiveSwing && cfg.adaptiveFlightTime
+ minimumDuty=cfg.lower(4)/(cfg.lower(4)+cfg.swingUpper);
+end
 bound=p.frictionCoefficient*p.m*p.g./(minimumDuty*w);
 cfg.lower=[cfg.lower,-bound,zeros(1,n)];
 cfg.upper=[cfg.upper,bound,ones(1,n)];

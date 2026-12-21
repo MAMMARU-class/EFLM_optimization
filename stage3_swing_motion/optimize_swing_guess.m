@@ -114,12 +114,51 @@ for phase=phaseStart:phaseCount
   scale=[repmat(max(grid.high-grid.low),size(Z,2),1);repmat(pi,size(Z,2),1)];
   spread=.25;
   if phase==2, spread=cfg.localRadius; end
-  starts(:,2:end)=center+spread*scale.*randn(numel(center),count-1);
   if geometryMultiStart
-   if phase==1
-    starts(1:size(Z,2),2:end)=lengthLower+(lengthUpper-lengthLower)*rand(size(Z,2),count-1);
+   freeCount=size(Z,2);
+   radialMap=B*Z;
+   baseLength=B*C0(:,1)+lengthLower*sum(radialMap,2);
+   floorHeight=grid.hip(:,2)-cfg.minimumHeight;
+   % Redraw angles when possible. Fixed endpoint controls can make perfect
+   % clearance impossible, so retain the least penetrating draw in that case.
+   pending=2:count;
+   bestPenetration=inf(1,count);
+   for draw=1:12
+    if isempty(pending), break; end
+    angles=center(freeCount+1:end)+spread*pi*randn(freeCount,numel(pending));
+    cosine=cos(B*C0(:,2)+radialMap*angles);
+    penetration=max(baseLength.*cosine-floorHeight,[],1);
+    improved=penetration<bestPenetration(pending);
+    starts(freeCount+1:end,pending(improved))=angles(:,improved);
+    bestPenetration(pending(improved))=penetration(improved);
+    feasible=penetration<=1e-10;
+    pending=pending(~feasible);
    end
-   starts=max(lowerVariables,min(upperVariables,starts));
+   % Draw each free length within the remaining clearance. B*Z is nonnegative
+   % for these interior B-spline controls, so accepted draws stay feasible.
+   assert(all(radialMap>=-1e-12,'all'),...
+    'Stage 5 conditional length sampling requires nonnegative free basis.');
+   cosine=cos(B*C0(:,2)+radialMap*starts(freeCount+1:end,2:end));
+   remaining=floorHeight-baseLength.*cosine;
+   for j=1:freeCount
+    influence=radialMap(:,j).*cosine;
+    influence(influence<=1e-12)=NaN;
+    allowed=min(remaining./influence,[],1,'omitnan');
+    allowed(isnan(allowed))=Inf;
+    upper=min(lengthUpper,lengthLower+max(0,allowed));
+    if phase==1
+     lengths=lengthLower+(upper-lengthLower).*rand(1,count-1);
+    else
+     localLow=max(lengthLower,center(j)-spread*scale(j));
+     localHigh=min(upper,center(j)+spread*scale(j));
+     localLow=min(localLow,localHigh);
+     lengths=localLow+(localHigh-localLow).*rand(1,count-1);
+    end
+    starts(j,2:end)=lengths;
+    remaining=remaining-(radialMap(:,j).*cosine).*(lengths-lengthLower);
+   end
+  else
+   starts(:,2:end)=center+spread*scale.*randn(numel(center),count-1);
   end
   checkpointRecords=cell(count,1);
  end
@@ -223,23 +262,31 @@ out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive
    evaluated=evaluate(C0);
   else
    if isfield(cfg,'feasibilityFirst') && cfg.feasibilityFirst
+    retained=candidate;
+    rounds=1; if isfield(cfg,'recoveryRounds'), rounds=cfg.recoveryRounds; end
     recoveryOptions=optimoptions('lsqnonlin','Display','off',...
-     'MaxIterations',min(cfg.maxIterations,60));
-    candidate=lsqnonlin(@recoveryResidual,candidate,lowerVariables,upperVariables,recoveryOptions);
-    initialResult=evaluateTrial(candidate);
-    rho=max([0;initialResult.constraints]);
-    [recovered,~,exitValue,solverInfo]=fmincon(@(z)z(end),[candidate;rho],...
-     [],[],[],[],[lowerVariables;0],[upperVariables;Inf],@feasibilityConstraints,options);
-    candidate=recovered(1:end-1);
-   end
-   [solution,~,exitValue,solverInfo]=fmincon(@trialObjective,candidate,[],[],[],[],lowerVariables,upperVariables,@trialConstraints,options);
-   if isfield(cfg,'feasibilityFirst') && cfg.feasibilityFirst
-    recoveredResult=evaluateTrial(candidate); optimizedResult=evaluateTrial(solution);
-    recoveredViolation=max([0;recoveredResult.constraints]);
-    optimizedViolation=max([0;optimizedResult.constraints]);
-    if optimizedViolation>cfg.constraintTolerance && recoveredViolation<optimizedViolation
-     solution=candidate;
+     'MaxIterations',min(cfg.maxIterations,60),'MaxFunctionEvaluations',cfg.maxEvaluations);
+    for recoveryRound=1:rounds
+     candidate=lsqnonlin(@recoveryResidual,retained,lowerVariables,upperVariables,recoveryOptions);
+     retain(candidate);
+     initialResult=evaluateTrial(retained);
+     rho=max([0;initialResult.constraints]);
+     recoveryOptionsFmincon=optimoptions(options,'OutputFcn',@trackRecovery);
+     [recovered,~,exitValue,solverInfo]=fmincon(@(z)z(end),[retained;rho],...
+      [],[],[],[],[lowerVariables;0],[upperVariables;Inf],@feasibilityConstraints,recoveryOptionsFmincon);
+     retain(recovered(1:end-1));
+     recoveredResult=evaluateTrial(retained);
+     if max([0;recoveredResult.constraints])<=cfg.constraintTolerance, break; end
     end
+    recoveredResult=evaluateTrial(retained);
+    if max([0;recoveredResult.constraints])<=cfg.constraintTolerance
+     performanceOptions=optimoptions(options,'OutputFcn',@trackPerformance);
+     [solution,~,exitValue,solverInfo]=fmincon(@trialObjective,retained,[],[],[],[],lowerVariables,upperVariables,@trialConstraints,performanceOptions);
+     retain(solution);
+    end
+    solution=retained;
+   else
+    [solution,~,exitValue,solverInfo]=fmincon(@trialObjective,candidate,[],[],[],[],lowerVariables,upperVariables,@trialConstraints,options);
    end
    evaluated=evaluateTrial(solution);
   end
@@ -247,6 +294,21 @@ out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive
   record=struct('y',solution,'cost',costValue,'violation',violationValue,'flag',exitValue,...
    'solver',solverInfo,'feasible',isfinite(costValue)&&violationValue<=cfg.constraintTolerance);
 
+  function retain(y)
+   trialResult=evaluateTrial(y); previous=evaluateTrial(retained);
+   tv=max([0;trialResult.constraints]); pv=max([0;previous.constraints]);
+   if isfinite(trialResult.cost) && ((tv<=cfg.constraintTolerance && ...
+      (pv>cfg.constraintTolerance || trialResult.cost<previous.cost)) || ...
+      (pv>cfg.constraintTolerance && tv<pv))
+    retained=y;
+   end
+  end
+  function stop=trackRecovery(y,~,~)
+   stop=false; retain(y(1:end-1));
+  end
+  function stop=trackPerformance(y,~,~)
+   stop=false; retain(y);
+  end
   function value=trialObjective(candidateY)
    result=evaluateTrial(candidateY); value=result.cost;
   end
@@ -294,9 +356,13 @@ out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive
  function showProgress(completed)
   if quiet, return; end
   filled=floor(20*completed/count);
-  line=sprintf('%s progress [%s%s] %3.0f%% | feasible %.1f%% (%d/%d) | finished %d/%d | %.0f s',...
+  line=sprintf('%s [%s%s] %3.0f%% | feasible %.1f%% (%d/%d) | finished %d/%d | %.0f s',...
    label,repmat('=',1,filled),repmat(' ',1,20-filled),...
    100*completed/count,100*feasibleCount/max(1,completed),feasibleCount,completed,completed,count,toc(phaseClock));
+  if isfield(cfg,'progressPrefix'), line=[cfg.progressPrefix ' | ' line]; end
+  if isfinite(bestViolation)
+   line=sprintf('%s | best violation %.3g | cost %.6g',line,bestViolation,bestCost);
+  end
   padding=max(0,lineLength-numel(line));
   fprintf('%s%s%s%s',repmat(char(8),1,lineLength),line,...
    repmat(' ',1,padding),repmat(char(8),1,padding));
@@ -370,18 +436,18 @@ out.model='Prescribed ballistic body; 1-point foot inertia; interpolated passive
   if isfield(cfg,'multibodyLeg')
    leg=cfg.multibodyLeg;
    sd=gradient(spring,t); sdd=gradient(sd,t);
-   for j=1:numel(t)
-    pose=[hip(j,:),0,q(j,:),geo.qa(j)]';
-    velocity=[hipv(j,:),0,0,0,0]';
+   for dynamicsNode=1:numel(t)
+    pose=[hip(dynamicsNode,:),0,q(dynamicsNode,:),geo.qa(dynamicsNode)]';
+    velocity=[hipv(dynamicsNode,:),0,0,0,0]';
     [~,~,~,dynamicsTerms]=torque_dynamics_stage4([pose;velocity],[0;0],leg);
     map=[dynamicsTerms.toeJacobian(:,4:6);dynamicsTerms.springJacobian(4:6)];
-    velocity(4:6)=map\[relv(j,:)';sd(j)];
+    velocity(4:6)=map\[relv(dynamicsNode,:)';sd(dynamicsNode)];
     [~,~,~,dynamicsTerms]=torque_dynamics_stage4([pose;velocity],[0;0],leg);
-    acceleration=map\([rela(j,:)';sdd(j)]-[dynamicsTerms.toeBias;dynamicsTerms.springBias]);
-    generalized=dynamicsTerms.mass*[grid.hipa(j,:)';0;acceleration]+dynamicsTerms.bias-dynamicsTerms.passive;
+    acceleration=map\([rela(dynamicsNode,:)';sdd(dynamicsNode)]-[dynamicsTerms.toeBias;dynamicsTerms.springBias]);
+    generalized=dynamicsTerms.mass*[grid.hipa(dynamicsNode,:)';0;acceleration]+dynamicsTerms.bias-dynamicsTerms.passive;
     springMap=dynamicsTerms.springJacobian(4:6);
-    tau(j,:)=generalized(4:5)'-springMap(1:2)*(generalized(6)/springMap(3));
-    qd(j,:)=velocity(4:5)';
+    tau(dynamicsNode,:)=generalized(4:5)'-springMap(1:2)*(generalized(6)/springMap(3));
+    qd(dynamicsNode,:)=velocity(4:5)';
    end
    [lower,upper,rpm]=motor_envelope(qd,p);
    c=[c;reshape([(tau-upper)/p.tauMax,(lower-tau)/p.tauMax,abs(rpm)/p.rpmLimit-1],[],1)];

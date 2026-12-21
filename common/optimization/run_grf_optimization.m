@@ -22,6 +22,9 @@ if isempty(resumeFolder)
   end
  end
  copyfile(fullfile(root,'run_stage1_optimization.m'),fullfile(folder,'source','run_stage1_optimization.m'));
+ if isfield(cfg,'startRecovery') && cfg.startRecovery
+  copyfile(fullfile(root,'run_stage1_rigid_optimization.m'),fullfile(folder,'source','run_stage1_rigid_optimization.m'));
+ end
  for asset={'info/link_mass_properties.csv','mujoco/parameters.json'}
   relative=fullfile('model','leg_model',asset{1});
   destination=fullfile(folder,'source',relative);
@@ -37,6 +40,24 @@ else
  narrowPlan=fullfile(checkpointFolder,'narrow_plan.mat');
  narrowStarted=isfile(narrowPlan) || ~isempty(dir(fullfile(checkpointFolder,'narrow_*.mat')));
  updateSettings=false;
+ for item={'startRecovery','startTorqueScreen','startRecoveryIterations'}
+  key=item{1};
+  if isfield(overrides,key)
+   if strcmp(key,'startRecoveryIterations')
+    validateattributes(overrides.(key),{'numeric'},{'scalar','integer','positive','finite'});
+   else
+    validateattributes(overrides.(key),{'logical'},{'scalar'});
+   end
+   cfg.(key)=overrides.(key); overrides=rmfield(overrides,key); updateSettings=true;
+  end
+ end
+ if ~isfield(cfg,'startRecoveryIterations'), cfg.startRecoveryIterations=20; end
+ if ~isfield(cfg,'diagnosticLogging'), cfg.diagnosticLogging=false; end
+ if isfield(overrides,'diagnosticLogging')
+  validateattributes(overrides.diagnosticLogging,{'logical'},{'scalar'});
+  cfg.diagnosticLogging=overrides.diagnosticLogging;
+  overrides=rmfield(overrides,'diagnosticLogging'); updateSettings=true;
+ end
  if ~isfield(cfg,'swingCheckInterval'), cfg.swingCheckInterval=cfg.save_interval; end
  if isfield(overrides,'swingCheckInterval')
   interval=overrides.swingCheckInterval;
@@ -116,7 +137,7 @@ else
   overrides=rmfield(overrides,'localStarts');
  end
  if ~isempty(fieldnames(overrides))
-  error('EFLM:ResumeSettings','Pass only resumeFolder, broadStarts, localStarts, finishBroadEarly and narrowCenterCount.');
+  error('EFLM:ResumeSettings','Unsupported resume options: %s.',strjoin(fieldnames(overrides),', '));
  end
  if cfg.layoutVersion~=3 && (cfg.layoutVersion~=4 || ~strcmp(cfg.curveType,'bspline'))
   error('EFLM:ResumeSettings',...
@@ -131,6 +152,9 @@ else
  end
 end
 fprintf('Run folder: %s\n',folder);
+if isfield(cfg,'startRecovery') && cfg.startRecovery
+ fprintf('Stage1 | start recovery: lsq + slack fmincon (%d iterations each) | keep feasible iterates\n',cfg.startRecoveryIterations);
+end
 if cfg.layoutVersion==4
  cfg.constraintChannelCount=14;
  fprintf('Stage1 | independent stance time | %d controls | mu=%.3g\n',cfg.controlCount,p.frictionCoefficient);
@@ -190,7 +214,8 @@ if cfg.layoutVersion==4
  fprintf(fid,'T_st [s]: %.15g\nDuty [-]: %.15g\nv_x(0) [m/s]: %.15g\ntheta_L [rad]: %.15g\nr(0) [m]: %.15g\n',...
   a(ix.stanceTime),duty,a(1),a(2),a(ix.r0));
  if isfield(result,'swing')
-  fprintf(fid,'T_sw [s]: %.15g\nFlight per step [s]: %.15g\n',a(5),result.final.body.Tf);
+  fprintf(fid,'T_sw [s]: %.15g\nFlight per step [s]: %.15g\n',...
+   result.final.body.Ts+2*result.final.body.Tf,result.final.body.Tf);
  end
  for axis={'x','z'}
   label=axis{1}; c=g.(['c' label]); amplitude=g.(['A' label]);

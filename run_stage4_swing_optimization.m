@@ -24,6 +24,12 @@ directFromStance=isstruct(search) && isfield(search,'directFromStance') && searc
 matchTorqueRate=~(isstruct(search) && isfield(search,'matchTorqueRate') && ~search.matchTorqueRate);
 matchFootVelocity=~(isstruct(search) && isfield(search,'matchFootVelocity') && ~search.matchFootVelocity);
 feasibilityFirst=isstruct(search) && isfield(search,'feasibilityFirst') && search.feasibilityFirst;
+stage7=jointRun && isstruct(search) && isfield(search,'stage7') && search.stage7;
+if stage7
+ stage1Source=load(fullfile(saved.result.sourceFolder,'result.mat'),'result');
+ targetStage7Speed=stage1Source.result.final.body.speed;
+ assert(isfinite(targetStage7Speed) && targetStage7Speed>0,'Invalid Stage 1 reference speed.');
+end
 if isempty(simplifiedCount)
  assert((isfield(fixed,'springMassMergedIntoL2') && fixed.springMassMergedIntoL2) || allowLegacySource,...
   'Regenerate Stage 4 with the merged spring mass model, or explicitly allow the saved legacy model.');
@@ -76,15 +82,18 @@ cfg=struct('controlCount',12,'nodes',81,'narrowNodes',141,'finalNodes',201,...
 if ~isempty(simplifiedCount)
  cfg.controlCount=simplifiedCount;
  cfg.geometryOnly=true;
+ cfg.progressPrefix='Stage 5';
  cfg.narrowNodes=601;
  cfg.finalNodes=1201;
  cfg.maxIterations=maxIterations;
  cfg.maxEvaluations=10000;
+ cfg.matchAcceleration=false; % Stage 5 connects position and velocity only.
  if isstruct(search)
   cfg.geometryMultiStart=true;
   defaults=struct('broadStarts',3000,'localStarts',2000,'localRadius',.15,...
    'nodes',121,'narrowNodes',1201,'seed',20261127,'useParallel',true,'parallelWorkers',20,...
-   'initialSwingFolder','','save_interval',100,'resumeCheckpoint','');
+   'initialSwingFolder','','save_interval',100,'resumeCheckpoint','',...
+   'feasibilityFirst',false,'matchAcceleration',false);
   for name=fieldnames(search)'
    assert(isfield(defaults,name{1}),'Unknown Stage 5 search option: %s',name{1});
    defaults.(name{1})=search.(name{1});
@@ -247,15 +256,18 @@ elseif feasibilityFirst && ~jointRun
   if refinement==1 && ~(~isempty(swingSeed) && ...
     isfield(swingSeed,'feasibilityFirst') && swingSeed.feasibilityFirst && ...
     swingSeed.maxViolation<1e-3)
-   recoveryOptions=optimoptions('lsqnonlin','Display','iter',...
-    'MaxIterations',min(maxIterations,60));
+   recoveryOptions=optimoptions('lsqnonlin','Display','off',...
+    'MaxIterations',min(maxIterations,60),'OutputFcn',...
+    stage6_solver_progress(sprintf('round %d | 1/3 recovery LSQ',refinement),min(maxIterations,60)));
    candidate=lsqnonlin(@recovery,candidate,variableLower,variableUpper,recoveryOptions);
   end
   [c,e]=constraints(candidate);
   initialRho=max([0;c;abs(e)]);
+  phaseOptions=optimoptions(options,'Display','off','OutputFcn',...
+   stage6_solver_progress(sprintf('round %d | 1/3 recovery fmincon',refinement),maxIterations));
   [augmented,~,flag,solver]=fmincon(@(z)z(end),...
    [candidate;initialRho],[],[],[],[],[variableLower;0],...
-   [variableUpper;inf],@feasibilityConstraints,options);
+   [variableUpper;inf],@feasibilityConstraints,phaseOptions);
   recovered=augmented(1:end-1);
   [c,e]=constraints(recovered);
   coarseViolation=max([0;c;abs(e)]);
@@ -266,8 +278,10 @@ elseif feasibilityFirst && ~jointRun
   costDenseViolation=NaN;
   if coarseViolation<=1e-5
    fprintf('Stage 6 round %d | coarse cost minimization\n',refinement);
+   phaseOptions=optimoptions(options,'Display','off','OutputFcn',...
+    stage6_solver_progress(sprintf('round %d | 2/3 cost',refinement),maxIterations));
    [trial,trialCost,trialFlag,trialSolver]=fmincon(@objective,recovered,...
-    [],[],[],[],variableLower,variableUpper,@constraints,options);
+    [],[],[],[],variableLower,variableUpper,@constraints,phaseOptions);
    [trialTrajectory,~,costDenseViolation]=audit(trial);
    if (costDenseViolation<=1e-5 && ...
      (recoveredDenseViolation>1e-5 || trialCost<recoveredCost)) || ...
@@ -285,8 +299,9 @@ elseif feasibilityFirst && ~jointRun
    'denseViolationAfterCost',costDenseViolation,...
    'selectedDenseViolation',selectedDenseViolation,...
    'selectedCost',cost,'selectedSource',selectedSource); %#ok<AGROW>
-  fprintf('Stage 6 round %d | dense violation %.9g | %s selected\n',...
-   refinement,selectedDenseViolation,selectedSource);
+  fprintf('Stage 6 | round %d | 3/3 dense validation | nodes %d | violation %.3g | feasible %d | cost %.6g | %s selected\n',...
+   refinement,numel(selectedTrajectory.time),selectedDenseViolation,...
+   selectedDenseViolation<=1e-5,cost,selectedSource);
   if selectedDenseViolation<=1e-5, break; end
   [peaks,indices]=max(selectedTrajectory.bounds,[],1);
   indices=unique(indices(peaks>1e-5));
