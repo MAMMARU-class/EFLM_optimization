@@ -4,4 +4,4 @@ Run `run_stage1_optimization()` from the project root. The horizontal and vertic
 
 New runs save to `_logs/stage1_point_mass/<timestamp>`. The selected controls are written to `grf_x_controls.csv` and `grf_z_controls.csv`.
 
-Use `run_stage1_optimization(struct('resumeFolder',folder))` to resume a compatible checkpoint. Add `'finishBroadEarly',true` to start the narrow search using completed broad trials. Older B-spline logs can keep their original folder names and saved settings. Use the log's source snapshot for retired formulations.
+Use `run_stage1_optimization(struct('resumeFolder',folder))` to resume a compatible checkpoint. Add `'finishBroadEarly',true` to start the narrow search using completed broad trials. Older B-spline logs can keep their original folder names and saved settings. Restore compatible code from Git history for retired formulations. Logs retain settings and results but no longer store source copies.

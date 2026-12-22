@@ -1,7 +1,8 @@
-function [result,outputFolder]=export_stage1_checkpoint_best(logFolder)
+function [result,outputFolder]=export_stage1_checkpoint_best(logFolder,destination)
 % Export the best completed Stage 1 checkpoint without resuming optimization.
 arguments
  logFolder (1,1) string
+ destination (1,1) string = ""
 end
 root=fileparts(mfilename('fullpath'));
 addpath(genpath(fullfile(root,'common')),fullfile(root,'stage1_point_mass'));
@@ -95,13 +96,10 @@ result.stageStats=struct('global',struct('starts',broadDone),...
 if isfield(best,'swing'), result.swing=best.swing; end
 outputFolder=fullfile(fileparts(logFolder),sprintf('%s_%d_%d',...
  logName,broadDone,narrowDone));
+if strlength(destination)>0, outputFolder=char(destination); end
 if ~isfolder(outputFolder), mkdir(outputFolder); end
 save(fullfile(outputFolder,'result.mat'),'result','-v7');
 copyfile(settingsFile,fullfile(outputFolder,'settings.mat'));
-sourceFolder=fullfile(logFolder,'source');
-if isfolder(sourceFolder) && ~isfolder(fullfile(outputFolder,'source'))
- copyfile(sourceFolder,fullfile(outputFolder,'source'));
-end
 export=result;
 legacyFields=intersect(fieldnames(export.final.body),{'horizontalGRF','verticalGRF'});
 if ~isempty(legacyFields), export.final.body=rmfield(export.final.body,legacyFields); end

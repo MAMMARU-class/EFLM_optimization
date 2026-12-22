@@ -1,5 +1,6 @@
-function callback=stage6_solver_progress(label,maxIterations)
+function callback=stage6_solver_progress(label,maxIterations,stageName)
 % Compact progress shared by lsqnonlin and fmincon.
+if nargin<3, stageName='Stage 6'; end
 started=tic;
 callback=@update;
  function stop=update(~,values,state)
@@ -16,8 +17,8 @@ callback=@update;
   end
   progress=min(1,values.iteration/max(1,maxIterations));
   filled=floor(20*progress);
-  fprintf('Stage 6 | %s [%s%s] %3.0f%% | iter %d/%d | %s | %.0f s\n',...
-   label,repmat('=',1,filled),repmat(' ',1,20-filled),100*progress,...
+  fprintf('%s | %s [%s%s] %3.0f%% | iter %d/%d | %s | %.0f s\n',...
+   stageName,label,repmat('=',1,filled),repmat(' ',1,20-filled),100*progress,...
    values.iteration,maxIterations,detail,toc(started));
   drawnow limitrate;
  end

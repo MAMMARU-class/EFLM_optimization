@@ -23,10 +23,6 @@ else
  [cfg,p]=start_motion_settings(overrides,root);
  folder=fullfile(root,'_logs','stage2_start_motion',char(datetime('now','Format','yyyyMMdd_HHmmss_SSS')));
  mkdir(folder); save(fullfile(folder,'settings.mat'),'cfg','p');
- for source={'common','stage1_point_mass','stage2_start_motion'}
-  copyfile(fullfile(root,source{1}),fullfile(folder,'source',source{1}));
- end
- copyfile(fullfile(root,'run_stage2_start_motion.m'),fullfile(folder,'source','run_stage2_start_motion.m'));
 end
 fprintf('Run folder: %s\n',folder); result=[];
 if isfield(cfg,'jumpCount')

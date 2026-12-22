@@ -1,4 +1,4 @@
-function [result,folder]=run_stage4_torque_optimization(sourceFolder,maxIterations,warmFile,adjustGait,count,hardEqualities,initialForceZero,referenceWeight,objectiveMode,terminalSpringTolerance,legCount)
+function [result,folder]=run_stage4_torque_optimization(sourceFolder,maxIterations,warmFile,adjustGait,count,hardEqualities,initialForceZero,referenceWeight,objectiveMode,terminalSpringTolerance,legCount,outputFolder)
 % Optimize two torque splines with fixed-contact forward dynamics.
 root=fileparts(mfilename('fullpath'));
 if nargin<1 || isempty(sourceFolder), sourceFolder=fullfile(root,'_logs','stage1_point_mass','20261122_170947_000'); end
@@ -13,6 +13,7 @@ if nargin<8, referenceWeight=0; end
 if nargin<9, objectiveMode='stage1_tradeoff'; end
 if nargin<10, terminalSpringTolerance=1e-6; end
 if nargin<11, legCount=[]; end
+if nargin<12, outputFolder=''; end
 validateattributes(terminalSpringTolerance,{'numeric'},{'real','finite','scalar','nonnegative'});
 objectiveMode=validatestring(objectiveMode,{'stage1_tradeoff','saved','match_stage1_speed'});
 validateattributes(referenceWeight,{'numeric'},{'real','finite','scalar','nonnegative'});
@@ -24,7 +25,7 @@ cfg=seed.settings; p=robot_parameters('multi_body_merged_spring');
 p.springEnabled=~isfield(cfg,'springEnabled') || cfg.springEnabled;
 if ~isfield(cfg,'useParallel'), cfg.useParallel=true; end
 if ~isfield(cfg,'parallelWorkers'), cfg.parallelWorkers=20; end
-prepare_optimization_pool(cfg,'Stage 4 parallel finite differences');
+cfg=prepare_optional_optimization_pool(cfg,'Stage 4 parallel finite differences');
 % Keep the selected Stage 1 run's physical search box for recovery and
 % performance, including its minimum-period constraint.
 sourceGaitBounds=[cfg.lower(1:5);cfg.upper(1:5)];
@@ -155,6 +156,7 @@ referenceSpring=griddedInterpolant(referencePhase,seed.final.s,'pchip','nearest'
 referenceHip=[referenceBody.x(1),referenceBody.z(1)];
 referenceVelocity=[referenceBody.vx(1),referenceBody.vz(1)];
 folder=fullfile(root,'_logs','stage4_torque',char(datetime('now','Format','yyyyMMdd_HHmmss_SSS')));
+if ~isempty(outputFolder), folder=char(outputFolder); end
 mkdir(folder);
 checkpointFolder=fullfile(folder,'checkpoints'); mkdir(checkpointFolder);
 phase='recovery';

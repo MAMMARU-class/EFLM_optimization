@@ -14,23 +14,6 @@ if isempty(resumeFolder)
  [cfg,p]=grf_optimization_settings(overrides);
  folder=fullfile(root,'_logs',cfg.model,char(datetime('now','Format','yyyyMMdd_HHmmss_SSS')));
  mkdir(folder); save(fullfile(folder,'settings.mat'),'cfg','p');
- copyfile(fullfile(root,'common'),fullfile(folder,'source','common'));
- copyfile(fullfile(root,'stage1_point_mass'),fullfile(folder,'source','stage1_point_mass'));
- if cfg.adaptiveSwing
-  for directory={'stage3_swing_motion','stage4_1_multi_body_stance'}
-   copyfile(fullfile(root,directory{1}),fullfile(folder,'source',directory{1}));
-  end
- end
- copyfile(fullfile(root,'run_stage1_optimization.m'),fullfile(folder,'source','run_stage1_optimization.m'));
- if isfield(cfg,'startRecovery') && cfg.startRecovery
-  copyfile(fullfile(root,'run_stage1_rigid_optimization.m'),fullfile(folder,'source','run_stage1_rigid_optimization.m'));
- end
- for asset={'info/link_mass_properties.csv','mujoco/parameters.json'}
-  relative=fullfile('model','leg_model',asset{1});
-  destination=fullfile(folder,'source',relative);
-  if ~isfolder(fileparts(destination)), mkdir(fileparts(destination)); end
-  copyfile(fullfile(root,relative),destination);
- end
 else
  saved=load(fullfile(resumeFolder,'settings.mat'),'cfg','p'); cfg=saved.cfg; p=saved.p;
  if isfield(cfg,'adaptiveSwing') && cfg.adaptiveSwing
@@ -141,7 +124,7 @@ else
  end
  if cfg.layoutVersion~=3 && (cfg.layoutVersion~=4 || ~strcmp(cfg.curveType,'bspline'))
   error('EFLM:ResumeSettings',...
-   'This checkpoint uses another formulation. Resume old runs using the source snapshot in that log folder.');
+   'This checkpoint uses another formulation. Restore compatible code from Git history to resume old runs.');
  end
  folder=resumeFolder;
  if updateSettings

@@ -15,7 +15,7 @@ addpath(genpath(fullfile(root,'common')),fullfile(root,'stage1_point_mass'),...
 saved=load(fullfile(stanceFolder,'result.mat'),'result');
 stance=saved.result.final; fixed=saved.result.parameters;
 assert(saved.result.valid && isfield(fixed,'fixedSwing'),'Use a verified fixed-swing stance result.');
-if jointRun
+if jointRun && ~(isstruct(search) && isfield(search,'stage7') && search.stage7)
  assert(strcmp(saved.result.objectiveMode,'match_stage1_speed') && saved.result.referenceWeight==0,...
   'Joint optimization requires the speed-matching stance objective.');
 end
@@ -25,6 +25,7 @@ matchTorqueRate=~(isstruct(search) && isfield(search,'matchTorqueRate') && ~sear
 matchFootVelocity=~(isstruct(search) && isfield(search,'matchFootVelocity') && ~search.matchFootVelocity);
 feasibilityFirst=isstruct(search) && isfield(search,'feasibilityFirst') && search.feasibilityFirst;
 stage7=jointRun && isstruct(search) && isfield(search,'stage7') && search.stage7;
+rigidStage7=stage7 && isfield(fixed,'springEnabled') && ~fixed.springEnabled;
 if stage7
  stage1Source=load(fullfile(saved.result.sourceFolder,'result.mat'),'result');
  targetStage7Speed=stage1Source.result.final.body.speed;
@@ -93,7 +94,7 @@ if ~isempty(simplifiedCount)
   defaults=struct('broadStarts',3000,'localStarts',2000,'localRadius',.15,...
    'nodes',121,'narrowNodes',1201,'seed',20261127,'useParallel',true,'parallelWorkers',20,...
    'initialSwingFolder','','save_interval',100,'resumeCheckpoint','',...
-   'feasibilityFirst',false,'matchAcceleration',false);
+   'feasibilityFirst',false,'matchAcceleration',false,'outputFolder','');
   for name=fieldnames(search)'
    assert(isfield(defaults,name{1}),'Unknown Stage 5 search option: %s',name{1});
    defaults.(name{1})=search.(name{1});
@@ -114,14 +115,18 @@ if ~isempty(simplifiedCount)
  end
  if isempty(cfg.resumeCheckpoint)
   folder=fullfile(root,'_logs','stage5_swing',char(datetime('now','Format','yyyyMMdd_HHmmss_SSS')));
+  if isfield(cfg,'outputFolder') && ~isempty(cfg.outputFolder), folder=char(cfg.outputFolder); end
   mkdir(folder);
  else
   cfg.resumeCheckpoint=char(cfg.resumeCheckpoint);
   assert(isfile(cfg.resumeCheckpoint),'Stage 5 checkpoint does not exist.');
   folder=fileparts(cfg.resumeCheckpoint);
+  if isfield(cfg,'outputFolder') && ~isempty(cfg.outputFolder)
+   assert(strcmp(char(cfg.outputFolder),folder),'Stage 5 checkpoint must belong to its output folder.');
+  end
  end
  cfg.checkpointFile=fullfile(folder,'search_checkpoint.mat');
- prepare_optimization_pool(cfg);
+ cfg=prepare_optional_optimization_pool(cfg,'Stage 5');
  simplified=optimize_swing_guess(seed,seed,fixed,cfg);
  result=struct('stage',5,'stanceFolder',stanceFolder,'controlCount',simplifiedCount,...
   'simplified',simplified,'searchSettings',rmfield(cfg,'hipTrajectory'));
@@ -187,7 +192,7 @@ if useStage5Basis
 end
 initial=[fit(:);zeros(size(springFree,2),1)];
 if ~isempty(swingSeed) && isfield(swingSeed,'variables')
- if isfield(swingSeed,'footControls') && ~jointRun
+ if isfield(swingSeed,'footControls') && (~jointRun || stage7)
   warmFoot=footFree'*(swingSeed.footControls-footBase);
   initial=warmFoot(:);
  else
@@ -312,6 +317,54 @@ elseif feasibilityFirst && ~jointRun
   objectiveGrid=prepare(pairs(:,2),pairs(:,1));
   candidate=x;
  end
+elseif stage7
+ lower=[variableLower;-.4*ones(14,1);-.5*ones(4,1)];
+ upper=[variableUpper; .4*ones(14,1); .5*ones(4,1)];
+ if rigidStage7
+  lower(swingVariableCount+(15:17))=0;
+  upper(swingVariableCount+(15:17))=0;
+ end
+ initial=max(lower,min(upper,initial));
+ fprintf('Stage 7 | LSQ feasibility recovery\n');
+ recoveryOptions=optimoptions('lsqnonlin','Display','off','MaxIterations',min(100,maxIterations),...
+  'MaxFunctionEvaluations',max(10000,100*maxIterations),'OutputFcn',stage6_solver_progress('LSQ recovery',min(100,maxIterations),'Stage 7'));
+ recovered=lsqnonlin(@recovery,initial,lower,upper,recoveryOptions);
+ [~,~,initialViolation]=audit(initial); [~,~,recoveredViolation]=audit(recovered);
+ if initialViolation<recoveredViolation, recovered=initial; recoveredViolation=initialViolation; end
+ options=optimoptions(options,'Display','off','MaxFunctionEvaluations',max(10000,100*maxIterations));
+ flag=0; solver=struct('message','LSQ recovery');
+ for recoveryRound=1:3
+  if recoveredViolation<=1e-5, break; end
+  if recoveryRound>1
+   % Add the worst dense nodes to the next optimization grid.
+   [denseCandidate,~,~]=audit(recovered);
+   [peaks,indices]=max(denseCandidate.bounds,[],1);
+   indices=indices(peaks>1e-5);
+   denseResidual=max([abs(denseCandidate.stancePassive)/fixed.tauMax,...
+    abs(denseCandidate.forceResidual)/(fixed.m*fixed.g)],[],2);
+   [~,worstRows]=sort(denseResidual,'descend');
+   worstRows=worstRows(denseResidual(worstRows)>1e-5);
+   indices=unique([indices(:);worstRows(1:min(16,numel(worstRows)))]);
+   [~,~,~,timeScale]=decode(recovered);
+   pairs=unique([objectiveGrid.phase,objectiveGrid.time;...
+    denseCandidate.phase(indices),denseCandidate.time(indices)/timeScale],'rows');
+   objectiveGrid=prepare(pairs(:,2),pairs(:,1));
+  end
+  fprintf('Stage 7 | slack feasibility recovery\n');
+  [c,e]=constraints(recovered);
+  [z,~,flag,solver]=fmincon(@(z)z(end),[recovered;max([0;c;abs(e)])],[],[],[],[],...
+   [lower;0],[upper;Inf],@feasibilityConstraints,optimoptions(options,'OutputFcn',stage6_solver_progress('recovery',maxIterations,'Stage 7')));
+  [~,~,trialViolation]=audit(z(1:end-1));
+  if trialViolation<recoveredViolation, recovered=z(1:end-1); recoveredViolation=trialViolation; end
+ end
+ x=recovered; cost=objective(x); slack=0;
+ if recoveredViolation<=1e-5
+  fprintf('Stage 7 | performance optimization\n');
+  [trial,trialCost,trialFlag,trialSolver]=fmincon(@objective,x,[],[],[],[],lower,upper,@strictStage7Constraints,...
+   optimoptions(options,'OutputFcn',stage6_solver_progress('performance',maxIterations,'Stage 7')));
+  [~,~,trialViolation]=audit(trial);
+  if trialViolation<=1e-5 && trialCost<cost, x=trial; cost=trialCost; flag=trialFlag; solver=trialSolver; end
+ end
 elseif jointRun
  % Restore dynamics and actuator limits before minimizing the gait cost.
  lower=[variableLower;-.4*ones(14,1);-.5*ones(4,1)];
@@ -368,7 +421,16 @@ result.auditNodesPerPhase=auditNodes;
 result.initialFootControls=footBase+footFree*fit;
 category='stage6_swing';
 if jointRun, category='stage4_joint'; end
+if stage7
+ category='stage7_joint'; result.stage=7; result.targetStage1Speed=targetStage7Speed;
+ result.momentWeight=1; result.speedWeight=100; result.cotWeight=1;
+ result.normalizedMomentCost=trapz(trajectory.time,(1-.5*(trajectory.phase~=2)).*...
+  (trajectory.moment/fixed.tauMax).^2)/(step*timeScale);
+end
 folder=fullfile(root,'_logs',category,char(datetime('now','Format','yyyyMMdd_HHmmss_SSS')));
+if isstruct(search) && isfield(search,'outputFolder') && ~isempty(search.outputFolder)
+ folder=char(search.outputFolder);
+end
 mkdir(folder);
 save(fullfile(folder,'result.mat'),'result');
 writetable(table(trajectory.time,trajectory.phase,trajectory.foot(:,1),trajectory.foot(:,2),...
@@ -403,6 +465,10 @@ fprintf('Result: %s, speed %.6g, maximum sampled normalized violation %.6g\n',fo
   [c,e]=constraints(y);
   c=[c;e;-e]-slack;
   e=[];
+ end
+ function [c,e]=strictStage7Constraints(y)
+  [c,equalities]=constraints(y);
+  c=[c;equalities-1e-6;-equalities-1e-6]; e=[];
  end
  function [c,e]=feasibilityConstraints(z)
   [limits,equalities]=constraints(z(1:end-1));
@@ -456,7 +522,14 @@ fprintf('Result: %s, speed %.6g, maximum sampled normalized violation %.6g\n',fo
    [~,~,~,scale,dist]=decode(y);
    speed=dist/(step*scale);
    target=saved.result.settings.targetSpeed;
-   value=((speed-target)/target)^2+100*trapz(r.time,momentWeight.*(r.moment/fixed.tauMax).^2)/(step*scale);
+   if stage7
+    target=targetStage7Speed;
+    cot=trapz(r.time,r.mechanicalPower)/(fixed.m*fixed.g*max(dist,eps));
+    momentCost=trapz(r.time,momentWeight.*(r.moment/fixed.tauMax).^2)/(step*scale);
+    value=100*((speed-target)/target)^2+cot+momentCost;
+   else
+    value=((speed-target)/target)^2+100*trapz(r.time,momentWeight.*(r.moment/fixed.tauMax).^2)/(step*scale);
+   end
    return
   end
   density=(100*momentWeight.*r.moment.^2+sum(r.torque.^2,2))/fixed.tauMax^2;
@@ -484,7 +557,9 @@ fprintf('Result: %s, speed %.6g, maximum sampled normalized violation %.6g\n',fo
    stanceRate=[[1,-4,3]*stanceEdge.stanceTorque(4:6,:);...
     [-3,4,-1]*stanceEdge.stanceTorque(1:3,:)]/(2*h);
    e(end-15:end-12)=reshape(edge.torque([1,6],:)-stanceEdge.stanceTorque([6,1],:),[],1)/fixed.tauMax;
-   e(end-11:end-8)=T*reshape(rate-stanceRate,[],1)/fixed.tauMax;
+   if matchTorqueRate
+    e(end-11:end-8)=T*reshape(rate-stanceRate,[],1)/fixed.tauMax;
+   end
    flight=r.phase~=2;
    forceScale=fixed.m*fixed.g;
    e=[r.stancePassive(~flight)/fixed.tauMax;...
@@ -550,13 +625,17 @@ fprintf('Result: %s, speed %.6g, maximum sampled normalized violation %.6g\n',fo
     toe=stance.toe(1,:)+[distance,0];
     [qs,vs,as,gapStance]=solveLeg(toe-hip(middle,:),-hv(middle,:),-ha(middle,:),...
      s,sd,sdd,hip(middle,:),hv(middle,:),ha(middle,:));
-    [support,ts,ps,toeMap]=inverse(qs,vs,as,false);
+    [support,ts,ps,toeMap,stanceSpringMap]=inverse(qs,vs,as,false);
     grf=force(middle,1:2)+support(:,1:2)+bodyForce(middle,:);
     contact=zeros(size(qs));
     for k=1:size(qs,1), contact(k,:)=(toeMap(:,:,k)'*grf(k,:)')'; end
     stanceTorque(middle,:)=ts-contact(:,4:5);
-    mechanicalPower(middle)=mechanicalPower(middle)+sum(abs(stanceTorque(middle,:).*vs(:,4:5)),2);
     stancePassive(middle)=ps-contact(:,6);
+    if rigidStage7
+     stanceTorque(middle,:)=stanceTorque(middle,:)-stanceSpringMap(:,1:2).*(stancePassive(middle)./stanceSpringMap(:,3));
+     stancePassive(middle)=0;
+    end
+    mechanicalPower(middle)=mechanicalPower(middle)+sum(abs(stanceTorque(middle,:).*vs(:,4:5)),2);
     reaction(middle,:)=grf;
     moment(middle)=force(middle,3)+support(:,3)+bodyMoment(middle)-contact(:,3);
     forceResidual(middle,:)=0;
@@ -614,7 +693,7 @@ fprintf('Result: %s, speed %.6g, maximum sampled normalized violation %.6g\n',fo
    a(j,4:6)=(map\([fdd(j,:)';sdd(j)]-[terms.toeBias;terms.springBias]))';
   end
  end
- function [base,tau,passive,toeMap]=inverse(q,v,a,locked)
+ function [base,tau,passive,toeMap,springMap]=inverse(q,v,a,locked)
   if nargin<4, locked=false; end
   generalized=zeros(size(q));
   springMap=zeros(size(q,1),3);

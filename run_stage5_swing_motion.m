@@ -31,6 +31,7 @@ defaults.resumeCheckpoint = '';      % path to a saved search_checkpoint.mat
 % Optional saved Stage 5 swing used as the initial trajectory.
 % Empty starts from the Stage 4 stance boundary conditions.
 defaults.initialSwingFolder = '';
+defaults.outputFolder = '';           % optional destination for pipeline execution
 if nargin<1, stanceFolder=[]; end
 if nargin<2 || isempty(controlCount), controlCount=struct; end
 if isstruct(controlCount)

@@ -30,7 +30,7 @@ fprintf(fid, '------------------\n');
 fprintf(fid, '1. Broad MultiStart -> %s/fmincon\n', cfg.algorithm);
 fprintf(fid, '2. Narrow MultiStart around the broad-stage solution\n');
 fprintf(fid, '3. Dense trajectory check and active-time constrained refinement\n');
-fprintf(fid, '4. Save detailed trajectory, plots, video, source snapshot and this report\n\n');
+fprintf(fid, '4. Save detailed trajectory, plots, video and this report\n\n');
 
 fprintf(fid, 'Search settings: basic state / timing / horizontal GRF / vertical GRF\n');
 fprintf(fid, '------------------------------------------------------------------\n');
@@ -169,7 +169,7 @@ fprintf(fid, 'result.mat, summary.csv, trajectory.csv,\n');
 if isfield(b,'verticalGRF')
  fprintf(fid,'vertical_grf_control_points.csv, vertical_grf_shape_constraints.csv\n');
 end
-fprintf(fid, 'constraint_residuals.csv, plots/, animation/, source/, settings.mat\n');
+fprintf(fid, 'constraint_residuals.csv, plots/, animation/, settings.mat\n');
 if isfield(b,'horizontalGRF')
  fprintf(fid, 'horizontal_grf_control_points.csv, horizontal_grf_shape_constraints.csv, horizontal_grf_summary.csv\n');
  if isfield(b.horizontalGRF,'beta'), fprintf(fid,'horizontal_grf_beta.csv\n'); end

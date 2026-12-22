@@ -18,6 +18,7 @@ if nargin<1 || isempty(stage5Folder)
  assert(~isempty(stage5Folder),'No valid Stage 5 result was found.');
 end
 if nargin<2 || isempty(maxIterations), maxIterations=100; end
+outputFolder='';
 if isstruct(maxIterations)
  options=maxIterations;
  defaults=struct;
@@ -28,6 +29,7 @@ if isstruct(maxIterations)
  defaults.matchFootAcceleration = true; % match endpoint foot acceleration
  defaults.matchTorqueRate = true;      % match torque time derivatives
  defaults.allowLegacySource = false;   % allow the original spring mass model
+ defaults.outputFolder = '';           % optional pipeline output destination
  for name=fieldnames(options)'
   assert(isfield(defaults,name{1}),'Unknown Stage 6 option: %s',name{1});
   defaults.(name{1})=options.(name{1});
@@ -39,6 +41,7 @@ if isstruct(maxIterations)
  allowLegacySource=defaults.allowLegacySource;
  matchTorqueRate=defaults.matchTorqueRate;
  feasibilityFirst=defaults.feasibilityFirst;
+ outputFolder=defaults.outputFolder;
 else
  if nargin<3, warmFile=''; end
  if nargin<4, matchFootAcceleration=true; end
@@ -74,7 +77,7 @@ fprintf('Stage 6 settings | controls %d | velocity match %d | acceleration match
 [result,folder]=run_stage4_swing_optimization(seed.result.stanceFolder,maxIterations,false,warm,[],...
  matchFootAcceleration,struct('allowLegacySource',allowLegacySource,...
  'matchTorqueRate',matchTorqueRate,'matchFootVelocity',matchFootVelocity,...
- 'feasibilityFirst',feasibilityFirst));
+ 'feasibilityFirst',feasibilityFirst,'outputFolder',outputFolder));
 result.stage=6;
 result.stage5Folder=stage5Folder;
 result.stanceSpringDisplacementAtBoundary=source.result.final.spring([1,end],1);

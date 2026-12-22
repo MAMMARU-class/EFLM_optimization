@@ -75,10 +75,6 @@ execution.matlabVersion=version; execution.invocationDirectory=pwd;
 execution.projectRoot=root; execution.callChain=fliplr({stack.name});
 if numel(stack)>1, execution.entryPoint=stack(2).name; else, execution.entryPoint=stack(1).name; end
 if isempty(resumeFolder)
-% Snapshot code as well as settings: dirty changes must be reproducible too.
-copyfile(fullfile(root,'common'),fullfile(folder,'source','common'));
-copyfile(modelFolder,fullfile(folder,'source',model));
-copyfile(fullfile(root,'run_stage1_optimization.m'),fullfile(folder,'source','run_stage1_optimization.m'));
 [~,gitInfo]=system('git rev-parse HEAD');
 execution.gitCommit=strtrim(gitInfo);
 save(fullfile(folder,'settings.mat'),'p','cfg','gitInfo');
