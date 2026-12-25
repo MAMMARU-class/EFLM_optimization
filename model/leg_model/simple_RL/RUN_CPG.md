@@ -14,9 +14,9 @@ Continue the newest saved run with `python train_run.py --continue --max_iterati
 
 Use --continue --start_speed 1.0 to override the saved curriculum cap with 1 m/s.
 
-## Revised rewards and observations
+## Observations and original rewards
 Actor has 24 features, excluding the forward and vertical slide velocities. Critic receives these two velocities as extra features through AsymmetricPolicy. Pitch rate remains in the actor. Legacy checkpoints can be replayed but require fresh training for the new observations.
 
-All running terms integrate dt / planned_episode_duration. Tracking weight is 6 after acceleration, forward-speed ratio squared weight is 2 at all times, upright 0.45, single support 0.15, pitch-rate squared cost 0.02, torque squared sum cost 0.00025. Forward speed uses max(v,0)/max(target,0.2), clipped to 1.5. Terminal distance reward is exp(-((distance-duration*target)/max(0.5*duration*target,0.05))^2). At a fall, evaluate both returns before the fall cost on the same trajectory. The cost is 12 times the absolute new return (including distance) divided by the absolute old return. For old return magnitude <= 1e-8 use 12 divided by planned steps. Gamma is 1.0 to preserve terminal reward weight across variable durations. Episode timeout still bootstraps as a truncation.
+Rewards have been restored to the original per-action scale. Tracking is 2 exp(-(error/0.35)^2) after acceleration, upright is 0.45 cos(pitch), single support is 0.15, pitch-rate squared costs 0.04, and torque squared sum costs 0.0005. Any failure (fall, joint limit, overspeed) costs 12 once. Each control action adds its reward directly. The acceleration interval remains excluded from speed tracking evaluation. Reward components and episode totals remain available for logging. Gamma remains 1.0 in the PPO configuration.
 
-Reference old policy at 1 m/s over 6 s produced tracking 3.061, progress 1.237, distance 0.797, upright 0.448, support 0.1225, pitch-rate cost -0.02315 and torque cost -0.00382. These are whole-episode sums. Reward contributions are logged under reward/.
+Promotion requires completing the maximum-command trial and staying at or above 80% of command at every post-acceleration step. Planned duration remains 6 times target speed in seconds, including 2 times target speed seconds of acceleration.

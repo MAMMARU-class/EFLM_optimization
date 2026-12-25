@@ -81,10 +81,8 @@ class RunEnv(gym.Env):
         mj.mj_forward(self.model,d)
         d.qpos[1] += .01245-d.site("left_Y").xpos[2]
         mj.mj_forward(self.model,d)
-        self.start_x = float(d.body("body").xpos[0])
         self.history = deque([0.], maxlen=26)
         self.reward_totals = {}
-        self.legacy_return = 0.0
         if options and 'target' in options:
             self.target = float(options['target'])
         elif self.np_random.random() < .5:
@@ -129,7 +127,6 @@ class RunEnv(gym.Env):
         self.freq = 2.25*(1+u[2:])
         d, m = self.data, self.model
         reason = ''
-        start_time = d.time
         for _ in range(10):
             self.dr += .001*150*(37.5*(mu-self.r)-self.dr)
             self.r += .001*self.dr
@@ -173,37 +170,16 @@ class RunEnv(gym.Env):
         evaluating_speed = self.steps > self.acceleration_steps
         error = abs(velocity-self.target)
         foot = int(self.touch[0]-self.touch[1])
-        elapsed = d.time - start_time
-        duration = self.episode_steps * .01
-        speed_scale = max(self.target, .2)
         components = {
-            'tracking': 6 * np.exp(-(error/.35)**2) if evaluating_speed else 0.,
-            'progress': 2 * np.clip(max(float(d.qvel[0]), 0.)/speed_scale, 0, 1.5)**2,
+            'tracking': 2 * np.exp(-(error/.35)**2) if evaluating_speed else 0.,
             'upright': .45 * np.cos(d.qpos[2]),
             'support': .15 * abs(foot),
-            'angular_velocity': -.02 * d.qvel[2]**2,
-            'torque': -.00025 * np.sum(d.ctrl**2),
+            'angular_velocity': -.04 * d.qvel[2]**2,
+            'torque': -.0005 * np.sum(d.ctrl**2),
         }
-        components = {key: value * elapsed / duration for key, value in components.items()}
-        if reason or self.steps >= self.episode_steps:
-            distance = float(d.body('body').xpos[0]) - self.start_x
-            desired_distance = duration * self.target
-            components['distance'] = 1.0 * np.exp(
-                -((distance-desired_distance)/max(.5*desired_distance, .05))**2)
-        # Accumulate the old, unnormalized reward on the same trajectory.
-        legacy_tracking = 2 * np.exp(-(error/.35)**2) if evaluating_speed else 0.
-        self.legacy_return += (legacy_tracking + .45*np.cos(d.qpos[2])
-                               + .15*abs(foot) - .04*d.qvel[2]**2
-                               - .0005*np.sum(d.ctrl**2))
+        if reason:
+            components['failure'] = -12.0
         reward = sum(components.values())
-        if reason == 'fall':
-            # Match penalty / absolute pre-fall return, including terminal distance.
-            current_return = sum(self.reward_totals.values()) + reward
-            if abs(self.legacy_return) > 1e-8:
-                components['fall'] = -12.0 * abs(current_return / self.legacy_return)
-            else:
-                components['fall'] = -12.0 / self.episode_steps
-            reward += components['fall']
         for key, value in components.items():
             self.reward_totals[key] = self.reward_totals.get(key, 0.) + value
         self.update_curriculum(velocity, foot, reason)
