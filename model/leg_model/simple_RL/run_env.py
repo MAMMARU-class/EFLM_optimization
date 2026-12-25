@@ -1,6 +1,7 @@
 """Sagittal biped, world X forward and Z up."""
 from collections import deque
 import xml.etree.ElementTree as ET
+import math
 import numpy as np
 import gymnasium as gym
 import mujoco as mj
@@ -79,8 +80,10 @@ class RunEnv(gym.Env):
         d.qpos[1] += .01245-d.site("left_Y").xpos[2]
         mj.mj_forward(self.model,d)
         self.history = deque([0.], maxlen=26)
-        self.target = float((options or {}).get('target', self.cap if self.np_random.random()<.7
-                            else self.np_random.uniform(.5,self.cap)))
+        self.target = float((options or {}).get('target', self.cap if self.np_random.random()<.2
+                            else self.np_random.uniform(0.0,self.cap)))
+        self.acceleration_steps = math.ceil(2 * self.target / .01)
+        self.episode_steps = max(1, math.ceil(6 * self.target / .01))
         self.theta = np.array([0.,np.pi])
         self.r = np.ones(2)
         self.dr = np.zeros(2)
@@ -151,18 +154,23 @@ class RunEnv(gym.Env):
             reason = 'fall'
         if d.warning.number.any() or not np.isfinite(d.qpos).all():
             raise FloatingPointError('MuJoCo instability')
+        if self.steps == self.acceleration_steps:
+            self.history.clear()
         self.history.append(float(d.qpos[0]))
-        velocity = (self.history[-1]-self.history[0])/(.01*(len(self.history)-1))
+        velocity = ((self.history[-1]-self.history[0])/(.01*(len(self.history)-1))
+                    if len(self.history)>1 else 0.0)
+        evaluating_speed = self.steps > self.acceleration_steps
         error = abs(velocity-self.target)
         foot = int(self.touch[0]-self.touch[1])
         if foot:
             self.switches += int(self.last == -foot)
             self.last = foot
-        reward = (2*np.exp(-(error/.35)**2)+.45*np.cos(d.qpos[2])
+        speed_reward = 2*np.exp(-(error/.35)**2) if evaluating_speed else 0.0
+        reward = (speed_reward+.45*np.cos(d.qpos[2])
                   +.15*abs(foot)-.04*d.qvel[2]**2-.0005*np.sum(d.ctrl**2))
         if reason:
             reward -= 12
-        if not reason and error <= max(.2,.2*self.target):
+        if not reason and (not evaluating_speed or error <= max(.2,.2*self.target)):
             self.streak += 1
         else:
             self.streak = self.switches = self.last = 0
@@ -171,4 +179,4 @@ class RunEnv(gym.Env):
             self.promoted = True
         info = dict(target=self.target, speed=velocity, cap=self.cap,
                     reason=reason, streak=self.streak, switches=self.switches)
-        return self.obs(), float(reward), bool(reason), self.steps>=500 and not reason, info
+        return self.obs(), float(reward), bool(reason), self.steps>=self.episode_steps and not reason, info
