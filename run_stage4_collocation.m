@@ -9,7 +9,7 @@ variableMode=validatestring(variableMode,{'controls','all','start_locked','start
 if nargin<7, springDegree=3; end
 springDegree=validatestring(num2str(springDegree),{'3','4'});
 springDegree=str2double(springDegree);
-if nargin<8, massModel='multi_body_merged_spring'; end
+if nargin<8, massModel='multi_body'; end
 massModel=validatestring(massModel,{'multi_body','multi_body_merged_spring'});
 validateattributes(n,{'numeric'},{'scalar','integer','>=',5});
 validateattributes(maxIter,{'numeric'},{'scalar','integer','positive'});
@@ -60,7 +60,7 @@ if strcmp(variableMode,'start_motion_locked')
  [geometry,jacobian]=kinematics_stage4(pose,p);
  assert(norm([geometry(13:14);geometry(15)-p.L3],inf)<=1e-8 && ...
   norm(jacobian(13:15,:)*velocity,inf)<=1e-7,'Stage 1 endpoint violates the Stage 4 contact or spring conditions.');
- comJacobian=[p.linkMass'*jacobian(1:2:12,:);p.linkMass'*jacobian(2:2:12,:)]/p.m;
+ comJacobian=[p.linkMass'*jacobian([1:2:12,17:2:2*numel(p.linkMass)+4],:);p.linkMass'*jacobian([2:2:12,18:2:2*numel(p.linkMass)+4],:)]/p.m;
  targetVelocity=comJacobian*velocity;
  assert(targetVelocity(1)>=lo(1) && targetVelocity(1)<=lo(1)+width(1),...
   'Mapped COM speed is outside the saved Stage 1 bounds.');

@@ -16,11 +16,11 @@ try
  hip0=[b.x(1);b.z(1)];
  q=[hip0;0;angles];
  [g,J]=kinematics_stage4(q,p);
- offset=reshape(g(1:12),2,6)*p.linkMass/p.m-hip0;
+ offset=reshape(g([1:12,17:2*numel(p.linkMass)+4]),2,[])*p.linkMass/p.m-hip0;
  b.x=b.x+offset(1); b.z=b.z+offset(2);
  b.flightX=b.flightX+offset(1); b.flightZ=b.flightZ+offset(2);
  r.initialHip=hip0; r.comOffset=offset; r.body=b;
- Jcom=[p.linkMass'*J(1:2:12,:);p.linkMass'*J(2:2:12,:)]/p.m;
+ Jcom=[p.linkMass'*J([1:2:12,17:2:2*numel(p.linkMass)+4],:);p.linkMass'*J([2:2:12,18:2:2*numel(p.linkMass)+4],:)]/p.m;
  C=[J(13:14,:);0 0 1 0 0 0;Jcom;J(15,:)];
  qd=C\[0;0;0;b.vx(1);b.vz(1);0];
  t=0; state=[q;qd]';
@@ -45,8 +45,8 @@ try
   [~,tau(i,:),rc(i),residual(i)]=motion_equation_stage4(qi,vi,force(i,:)',p);
   [g,J]=kinematics_stage4(qi,p);
   s(i)=g(15)-p.L3; sd(i)=J(15,:)*vi; foot(i,:)=g(13:14)';
-  com(i,:)=(reshape(g(1:12),2,6)*p.linkMass/p.m)';
-  comVelocity(i,:)=[p.linkMass'*J(1:2:12,:)*vi,p.linkMass'*J(2:2:12,:)*vi]/p.m;
+  com(i,:)=(reshape(g([1:12,17:2*numel(p.linkMass)+4]),2,[])*p.linkMass/p.m)';
+  comVelocity(i,:)=[p.linkMass'*J([1:2:12,17:2:2*numel(p.linkMass)+4],:)*vi,p.linkMass'*J([2:2:12,18:2:2*numel(p.linkMass)+4],:)*vi]/p.m;
  end
  [lower,upper,rpm]=motor_envelope(state(:,10:11),p);
  joint=state(:,4:5);

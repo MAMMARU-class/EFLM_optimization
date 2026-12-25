@@ -1,6 +1,7 @@
-function result=optimize_grf_two_stage(p,tab,cfg,folder,finishBroadEarly)
+function result=optimize_grf_two_stage(p,tab,cfg,folder,finishBroadEarly,pair)
 % Broad/narrow MultiStart in resumable chunks; dense polish remains unchanged.
 if nargin<5, finishBroadEarly=false; end
+paired=nargin>=6;
 lo=cfg.lower; width=cfg.upper-lo; nv=numel(lo); timer=tic;
 adaptive=isfield(cfg,'adaptiveSwing') && cfg.adaptiveSwing;
 flightTiming=adaptive && isfield(cfg,'adaptiveFlightTime') && cfg.adaptiveFlightTime;
@@ -12,11 +13,11 @@ if adaptive
  root=fileparts(fileparts(fileparts(mfilename('fullpath'))));
  addpath(fullfile(root,'stage3_swing_motion'),fullfile(root,'stage4_1_multi_body_stance'));
 end
-cfg.broadNodes=cfg.nodes;
+if ~paired || ~isfield(cfg,'broadNodes'), cfg.broadNodes=cfg.nodes; end
 cfg.flightEndpointsOnly=cfg.layoutVersion==4;
 if cfg.layoutVersion==4
  springEnabled=~isfield(cfg,'springEnabled') || cfg.springEnabled;
- cfg.toeAngleStartTable=build_toe_angle_start_table(p,springEnabled);
+ if ~paired, cfg.toeAngleStartTable=build_toe_angle_start_table(p,springEnabled); end
 end
 lastX=[]; lastR=[]; stage=0; completed=0; feasible=0;
 progressLabel='broad'; progressTotal=0;
@@ -95,6 +96,16 @@ if adaptive
   problem.Aineq=[];
   problem.bineq=[];
  end
+end
+if paired
+ problem.lb=pair.lb; problem.ub=pair.ub;
+ swingReference=pair.reference;
+ swingReferenceReport=pair.report;
+ fastestVerifiedSpeed=pair.fastest;
+ [~,stats]=searchChunks(pair.label,pair.total,problem,pair.last,pair.name);
+ result=struct('reference',swingReference,'report',swingReferenceReport,'stanceTime',pair.stanceTime,...
+  'fastest',fastestVerifiedSpeed,'accepted',swingWinner,'stats',stats,'chunk',pair.nextChunk);
+ return
 end
 [xg,globalStats]=searchChunks('broad',cfg.broadStarts,problem,broadLimit);
 if isempty(xg), error('EFLM:NoSolution','No broad-stage solution found.'); end
@@ -253,7 +264,7 @@ end
 
  function [winner,stats]=searchChunks(label,total,baseProblem,searchLimit,displayLabel)
   if nargin<5, displayLabel=label; end
-  if ~strcmp(label,'broad')
+  if ~paired && ~strcmp(label,'broad')
    savedChunks=dir(fullfile(checkpoints,[label '_*.mat']));
    for savedChunk=savedChunks'
     if isempty(regexp(savedChunk.name,[ '^' label '_\d+\.mat$'],'once')), continue; end
@@ -268,14 +279,18 @@ end
   winner=[]; winnerResult=[];
   elapsed=0; solverTotal=0; solverSuccess=0; solutions=0;
   chunkSize=cfg.save_interval;
-  if searchLimit<total
+  if paired
+   completed=pair.offset;
+  elseif searchLimit<total
    fprintf('%s: %d/%d completed starts, %d nodes\n',displayLabel,searchLimit,total,cfg.nodes);
   else
    fprintf('%s: %d starts, %d nodes\n',displayLabel,total,cfg.nodes);
   end
   chunk=0;
   swingPending=zeros(0,nv); swingCheckedThrough=0; latestSaved=0;
-  if adaptive
+  if paired
+   chunk=pair.chunk; swingCheckedThrough=completed;
+  elseif adaptive
    if ~isfield(cfg,'swingCheckInterval'), cfg.swingCheckInterval=cfg.save_interval; end
    savedRecords=dir(fullfile(checkpoints,[label '_*.mat']));
    for savedRecord=savedRecords'
@@ -286,7 +301,9 @@ end
   end
   while completed<searchLimit
    checkInterval=cfg.save_interval;
-   if adaptive
+   if paired
+    checkInterval=pair.last-pair.offset;
+   elseif adaptive
     checkInterval=cfg.swingCheckInterval;
     if isempty(swingWinner) && isfield(cfg,'initialSwingCheckInterval')
      checkInterval=min(checkInterval,cfg.initialSwingCheckInterval);
@@ -321,7 +338,9 @@ end
     chunkCfg=cfg; chunkCfg.startChunkFirst=first;
     chunkCfg.save_interval=last-first+1;
     chunkProblem=baseProblem;
-    if adaptive
+    if paired
+     points=pair.points(first-pair.offset:last-pair.offset,:);
+    elseif adaptive
     if flightTiming
      flightLower=max(cfg.swingLower,.8*swingReference);
      flightUpper=swingReference+(cfg.swingUpper-swingReference)/2;
@@ -333,8 +352,10 @@ end
     end
      chunkProblem.x0=max(chunkProblem.lb,min(chunkProblem.ub,chunkProblem.x0));
     end
-    points=grf_start_chunk(checkpoints,label,chunk,total,chunkCfg,chunkProblem,...
-     @(count)showGeneration(displayLabel,count,searchLimit));
+    if ~paired
+     points=grf_start_chunk(checkpoints,label,chunk,total,chunkCfg,chunkProblem,...
+      @(count)showGeneration(displayLabel,count,searchLimit));
+    end
     batchSkipped=last-first+1-size(points,1);
     generated=last;
     showProgress(displayLabel,searchLimit);
@@ -357,6 +378,11 @@ end
      end
     end
     if cfg.useParallel, drawnow; end % Deliver completed worker messages before saving.
+    if paired && cfg.startRecovery
+     batchCompleted=numel(recoveryRecords); batchFeasible=numel(ss);
+     batchCandidates=zeros(0,nv);
+     if ~isempty(ss), batchCandidates=vertcat(ss.X); end
+    end
     if diagnosticEnabled
      solverRecord=struct('label',label,'first',first,'last',last,'output',out,'solutions',ss);
      diagnosticPath=[tempname(diagnosticFolder) '.mat'];
@@ -377,6 +403,10 @@ end
      end
     end
     if adaptive, record.swingCandidates=unique(batchCandidates,'rows','stable'); end
+    if paired
+     record.sharedStartFile=pair.sharedFile;
+     record.sharedRows=[first,last]-pair.offset;
+    end
     atomicSave(path,struct('record',record));
    end
    completed=last; generated=last; feasible=feasible+record.feasibleStarts;
@@ -413,6 +443,7 @@ end
      if acceptedSpeed>fastestVerifiedSpeed || acceptedTime<swingReference
       swingReference=acceptedTime;
       swingReferenceReport=[acceptedTime acceptedSpeed accepted.stance.cot];
+      if paired, pair.stanceTime=accepted.stance.body.Ts; end
      end
      fastestVerifiedSpeed=max(fastestVerifiedSpeed,acceptedSpeed);
      if isempty(swingWinner) || better(accepted.stance,swingWinner.stance), swingWinner=accepted; end
@@ -432,6 +463,7 @@ end
    showProgress(displayLabel,searchLimit);
   end
   finishProgress();
+  if paired, pair.nextChunk=chunk; end
   stats=struct('starts',solverTotal,'successfulStarts',solverSuccess,...
    'distinctSolutions',solutions,'feasibleStarts',feasible,'skippedStarts',skipped,'elapsed',elapsed);
  end
@@ -502,8 +534,12 @@ end
    if ~dense.success || dense.maxViolation>cfg.constraintTolerance, continue; end
    xPhysical=lo+candidates(i,:).*width;
    if ~flightTiming && xPhysical(5)<=xPhysical(4), continue; end
-   swingCheckStatus=sprintf('swing check %d/%d | speed %.6g m/s | CoT %.6g',...
-    rank,numel(order),dense.body.speed,dense.cot);
+   if paired
+    swingCheckStatus=sprintf('swing check %d/%d',rank,numel(order));
+   else
+    swingCheckStatus=sprintf('swing check %d/%d | speed %.6g m/s | CoT %.6g',...
+     rank,numel(order),dense.body.speed,dense.cot);
+   end
    showProgress(progressLabel,progressTotal);
    drawnow;
    denseBatch{task}=dense;
@@ -532,6 +568,16 @@ end
   end
  end
  function showProgress(label,total)
+  if paired
+   done=completed-pair.offset+batchCompleted;
+   fraction=min(1,done/(pair.last-pair.offset));
+   filled=floor(10*fraction);
+   line=sprintf('%s [%s%s] %3.0f%% | feasible %d/%d | T_fl_base %.6g s | T_st %.6g s | v %.5g m/s | CoT %.5g',...
+    label,repmat('=',1,filled),repmat(' ',1,10-filled),100*fraction,feasible+batchFeasible,done,...
+    swingReference,pair.stanceTime,swingReferenceReport(2:3));
+   if ~isempty(swingCheckStatus), line=[line ' | ' swingCheckStatus]; end
+   writeProgressLine(line); return
+  end
   referenceLabel='T_sw_ref';
   if flightTiming, referenceLabel='T_fl_ref'; end
   processed=completed+batchCompleted+batchSkipped; good=feasible+batchFeasible;

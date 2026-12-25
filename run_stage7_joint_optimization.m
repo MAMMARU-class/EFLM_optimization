@@ -39,4 +39,6 @@ write_gait_summary(fid,result.speed,result.cot,result.maxViolation,result.stance
  result.flightTime,result.vx0,result.thetaL,result.r0);
 fprintf(fid,'Peak body constraint moment [Nm]: %.12g\nNormalized moment cost: %.12g\nObjective: %.12g\n',...
  result.peakBodyMoment,result.normalizedMomentCost,result.cost);
+fprintf(fid,'Swing minus stance [Nm] (hip, knee) at liftoff: %.9g %.9g, touchdown: %.9g %.9g\n',result.endpointTorqueJump.');
+fprintf(fid,'Normalized torque jump cost: %.12g (weight %.9g)\n',result.torqueJumpCost,result.torqueJumpWeight);
 end

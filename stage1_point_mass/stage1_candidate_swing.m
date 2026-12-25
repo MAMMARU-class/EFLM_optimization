@@ -17,7 +17,7 @@ result=struct('valid',false,'simplified',[],'multibody',[],'failure','');
 try
  result.simplified=optimize_swing_guess(seed,seed,p,settings);
  if ~result.simplified.valid, return; end
- leg=robot_parameters('multi_body_merged_spring');
+ leg=robot_parameters('multi_body');
  leg.linkMass([1,6])=0;
  leg.linkInertia([1,6])=0;
  settings.multibodyLeg=leg;

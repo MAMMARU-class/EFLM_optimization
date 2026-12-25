@@ -21,7 +21,7 @@ validateattributes(count,{'numeric'},{'scalar','integer','>=',4});
 restart=[]; refinement=[];
 addpath(genpath(fullfile(root,'common')),fullfile(root,'stage4_1_multi_body_stance'),fullfile(root,'stage1_point_mass'));
 saved=load(fullfile(sourceFolder,'result.mat'),'result'); seed=saved.result;
-cfg=seed.settings; p=robot_parameters('multi_body_merged_spring');
+cfg=seed.settings; p=robot_parameters('multi_body');
 p.springEnabled=~isfield(cfg,'springEnabled') || cfg.springEnabled;
 if ~isfield(cfg,'useParallel'), cfg.useParallel=true; end
 if ~isfield(cfg,'parallelWorkers'), cfg.parallelWorkers=20; end
@@ -90,12 +90,12 @@ if ~isempty(warmFile)
  end
 end
 [geometry,J]=kinematics_stage4(q0,p);
-assert(isfield(p,'springMassMergedIntoL2') && p.springMassMergedIntoL2,...
+assert(isfield(p,'splitSpring') || (isfield(p,'springMassMergedIntoL2') && p.springMassMergedIntoL2),...
  'Stage 4 continuation requires a merged-spring warm start.');
 assert(norm([geometry(13:14);geometry(15)-p.L3],inf)<1e-7,'Initial contact and spring length must agree.');
-Jcom=[p.linkMass'*J(1:2:12,:);p.linkMass'*J(2:2:12,:)]/p.m;
+Jcom=[p.linkMass'*J([1:2:12,17:2:2*numel(p.linkMass)+4],:);p.linkMass'*J([2:2:12,18:2:2*numel(p.linkMass)+4],:)]/p.m;
 initialMap=[J(13:14,:);0 0 1 0 0 0;Jcom;J(15,:)];
-com0=reshape(geometry(1:12),2,6)*p.linkMass/p.m;
+com0=reshape(geometry([1:12,17:2*numel(p.linkMass)+4]),2,[])*p.linkMass/p.m;
 knots=[zeros(1,3),linspace(0,1,count-2),ones(1,3)];
 spanCount=count-3;
 localNodes=(0:3)'/3;
@@ -129,13 +129,15 @@ if adjustGait
  lower=[lower,zeros(1,5)]; upper=[upper,ones(1,5)];
 end
 springStart=isfield(p,'springEnabled') && p.springEnabled && initialForceZero;
-springScale=[(p.preload/p.springStopCoefficient)^(1/p.stopExponent),.03];
-accelerationLimit=10;
+springScale=[(p.preload/p.springStopCoefficient)^(1/p.stopExponent),0.03]; % m, m/s
 hasSpringSeed=~isempty(restart) && isfield(prior.final,'springStartScale');
 if hasSpringSeed
- firstSpring=numel(restart)-5*double(adjustGait)-1;
- savedSpring=restart(firstSpring:firstSpring+1).*prior.final.springStartScale;
- restart(firstSpring:firstSpring+1)=[];
+ lastSpring=numel(restart)-5*double(adjustGait);
+ firstSpring=lastSpring-numel(prior.final.springStartScale)+1;
+ savedSpring=[0 0]; % Older displacement-only results used zero initial speed.
+ savedSpring(1:numel(prior.final.springStartScale))=...
+  restart(firstSpring:lastSpring).*prior.final.springStartScale(:)';
+ restart(firstSpring:lastSpring)=[];
 end
 if ~isempty(restart)
  extra=1+5*double(adjustGait);
@@ -155,25 +157,32 @@ x0=max(lower,min(upper,x0));
 if springStart
  idx=2*count+1;
  if hasSpringSeed
-  zSpring=savedSpring./springScale;
+  startSeed=savedSpring./springScale;
  else
   seedGait=gait0;
   if adjustGait, seedGait=gaitLower+x0(idx+1:end).*gaitWidth; end
   seedVz=x0(idx);
-  springOpts=optimoptions('lsqnonlin','Display','off','MaxIterations',40,...
-   'FiniteDifferenceStepSize',1e-4,'TypicalX',[1 1]);
-  % Resolve both sides of the preload transition before local refinement.
+  % Use equilibrium only for the initial guess. Both spring states are free.
   offsets=linspace(-1,1,81);
-  scores=arrayfun(@(offset)norm(springResidual([offset 0])),offsets);
-  [~,bestOffset]=min(scores);
-  zSpring=lsqnonlin(@springResidual,[offsets(bestOffset) 0],[-1 -1],[1 1],springOpts);
+  residuals=arrayfun(@springResidual,offsets);
+  brackets=find(residuals(1:end-1).*residuals(2:end)<=0);
+  if isempty(brackets)
+   [~,nearest]=min(abs(residuals));
+   zSpring=offsets(nearest);
+  else
+   [~,nearest]=min(abs(offsets(brackets)+offsets(brackets+1)));
+   kRoot=brackets(nearest);
+   zSpring=fzero(@springResidual,offsets(kRoot:kRoot+1));
+  end
   [~,seedTorque]=springResidual(zSpring);
   x0([1 count+1])=max(-1,min(1,seedTorque'/p.tauMax));
+  startSeed=[zSpring 0];
  end
- x0=[x0(1:idx),max(-1,min(1,zSpring)),x0(idx+1:end)];
+ x0=[x0(1:idx),startSeed,x0(idx+1:end)];
  lower=[lower(1:idx),-1,-1,lower(idx+1:end)];
  upper=[upper(1:idx),1,1,upper(idx+1:end)];
 end
+x0=max(lower,min(upper,x0));
 T=b.T; Ts=b.Ts; Tf=b.Tf;
 forceScale=p.m*p.g; tolerance=1e-5;
 referenceBody=seed.final.body;
@@ -335,7 +344,7 @@ render_stage4_torque_outputs(folder);
    'integration duration','minimum period','initial closure'};
   if isfield(p,'fixedSwing'), names{end+1}='fixed swing clearance'; end
   names{end+1}='minimum flight time';
-  if springStart, names{end+1}='initial spring acceleration'; end
+
   [violation,worst]=max(trial.c);
   equality=max(abs(trial.ceq));
   if trial.completed && trial.maxViolation<=tolerance
@@ -406,7 +415,7 @@ render_stage4_torque_outputs(folder);
   gait=gait0;
   if adjustGait, gait=gaitLower+y(end-4:end).*gaitWidth; end
   startPair=[0 0];
-  if springStart, startPair=y(2*count+(2:3)).*springScale; end
+  if springStart, startPair=reshape(y(2*count+(2:3)),1,2).*springScale; end
   vx0=gait(1); stanceTime=gait(4);
   if directFlight
    flightTime=gait(5); period=stanceTime+flightTime;
@@ -440,7 +449,7 @@ render_stage4_torque_outputs(folder);
    [~,force(k,:),toe(k,:)]=torque_dynamics_stage4(state(k,1:12)',tau(k,:),p);
    [g,jac]=kinematics_stage4(state(k,1:6)',p);
    spring(k,:)=[g(15)-p.L3,jac(15,:)*state(k,7:12)'];
-   com(k,:)=(reshape(g(1:12),2,6)*p.linkMass/p.m)';
+   com(k,:)=(reshape(g([1:12,17:2*numel(p.linkMass)+4]),2,[])*p.linkMass/p.m)';
   end
   [lo,hi,rpm]=motor_envelope(state(:,10:11),p);
   joints=state(:,4:5);
@@ -471,8 +480,6 @@ render_stage4_torque_outputs(folder);
   c=[c;flightLowerResidual]; nodes=[nodes;flightLowerResidual];
   if springStart
    startAcc=springAcceleration(state0(1:12),tau(1,:));
-   accResidual=abs(startAcc)/accelerationLimit-1;
-   c=[c;accResidual]; nodes=[nodes;accResidual];
   end
   impulse=state(end,13:14);
   verticalMoment=state(end,15);
@@ -524,7 +531,7 @@ render_stage4_torque_outputs(folder);
   end
  end
  function [res,tor]=springResidual(zs)
-  dsPair=zs(:)'.*springScale;
+  dsPair=[zs*springScale(1) 0];
   [qs,vsMap]=startGeometry(seedGait,dsPair(1));
   ys=[qs;vsMap\[0;0;0;seedGait(1);seedVz;dsPair(2)]];
   % At fixed state the contact force is affine in the two motor torques.
@@ -533,7 +540,7 @@ render_stage4_torque_outputs(folder);
   [~,fk]=torque_dynamics_stage4(ys,[0;1],p);
   response=[fh(1:2)-f0(1:2);fk(1:2)-f0(1:2)]';
   tor=-pinv(response)*f0(1:2)';
-  res=[tor/p.tauMax;zs(:);springAcceleration(ys,tor)/accelerationLimit];
+  res=springAcceleration(ys,tor);
  end
  function acc=springAcceleration(ys,tor)
   [rate,~,~,terms]=torque_dynamics_stage4(ys,tor,p);
@@ -551,9 +558,9 @@ render_stage4_torque_outputs(folder);
   end
   [g,jacobian]=kinematics_stage4(pose,p);
   closure=norm([g(13:14);g(15)-p.L3-displacement],inf)/p.lengthScale;
-  jacCOM=[p.linkMass'*jacobian(1:2:12,:);p.linkMass'*jacobian(2:2:12,:)]/p.m;
+  jacCOM=[p.linkMass'*jacobian([1:2:12,17:2:2*numel(p.linkMass)+4],:);p.linkMass'*jacobian([2:2:12,18:2:2*numel(p.linkMass)+4],:)]/p.m;
   map=[jacobian(13:14,:);0 0 1 0 0 0;jacCOM;jacobian(15,:)];
-  center=reshape(g(1:12),2,6)*p.linkMass/p.m;
+  center=reshape(g([1:12,17:2*numel(p.linkMass)+4]),2,[])*p.linkMass/p.m;
  end
  function writeOutputs()
   r=result.final;
@@ -598,6 +605,7 @@ render_stage4_torque_outputs(folder);
   fprintf(fid,'Final gait period [s]: %.9g\n',result.final.period);
   fprintf(fid,'Terminal spring displacement band [m]: +/-%.9g\n',cfg.terminalSpringTolerance);
   if springStart
+   fprintf(fid,'Initial spring speed bounds [m/s]: +/-%.9g, acceleration from forward dynamics (unconstrained)\n',springScale(2));
    fprintf(fid,'Initial spring displacement [m], velocity [m/s], acceleration [m/s^2]: %.12g %.12g %.12g\n',r.spring(1,:),r.initialSpringAcceleration);
   end
   fprintf(fid,'Minimum and terminal spring displacement [m]: %.9g %.9g\n',...

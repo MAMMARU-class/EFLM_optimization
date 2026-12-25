@@ -39,7 +39,8 @@ else
  swingSeed=spline_basis(init_tt/T,knots,3)\init_tau;
 end
 swingSeed=max(-p.tauMax,min(p.tauMax,swingSeed));
-swingSeed([1,end],:)=stance.tau([end,1],:);
+if stage==6, swingSeed([1,end],:)=stance.tau([end,1],:); end
+torqueJumpWeight=1;
 stanceSeed=spline_basis(stance.time/Ts,knots,3)\stance.tau;
 stanceSeed=max(-p.tauMax,min(p.tauMax,stanceSeed));
 stanceSeed([1,end],:)=stance.tau([1,end],:);
@@ -66,9 +67,9 @@ else
  initialQ=[qStart(1:2);qStart(4:6);other(4:6)];
  initialV=[qStart(7:8);qStart(10:12);other(10:12)];
  initialQ(1)=0;
- x0=[stanceSeed(:)/p.tauMax;reshape(swingSeed(2:end-1,:)/p.tauMax,[],1);0;0;zeros(14,1)];
- lower=[-ones(2*n+2*(n-2),1);log(.5);log(.5);-.3*ones(6,1);-.5*ones(8,1)];
- upper=[ones(2*n+2*(n-2),1);log(2);log(2);.3*ones(6,1);.5*ones(8,1)];
+ x0=[stanceSeed(:)/p.tauMax;swingSeed(:)/p.tauMax;0;0;zeros(14,1)];
+ lower=[-ones(4*n,1);log(.5);log(.5);-.3*ones(6,1);-.5*ones(8,1)];
+ upper=[ones(4*n,1);log(2);log(2);.3*ones(6,1);.5*ones(8,1)];
 end
 last=[]; cached=[]; best=[]; bestViolation=Inf; bestCost=Inf;
 opts=optimoptions('fmincon','Algorithm','sqp','Display','off','MaxIterations',maxIterations,'FiniteDifferenceStepSize',1e-5,...
@@ -111,7 +112,12 @@ result.speed=r.speed; result.cot=r.cot; result.cost=r.cost;
 result.stanceTime=r.Ts; result.flightTime=r.Tf; result.swingTime=r.Ts+2*r.Tf;
 result.vx0=r.vx0; result.thetaL=r.thetaL; result.r0=r.r0;
 result.peakBodyMoment=max(abs(r.trajectory.moment)); result.normalizedMomentCost=r.momentCost;
-if stage==7, result.targetStage1Speed=targetSpeed; end
+if stage==7
+ result.targetStage1Speed=targetSpeed;
+ result.endpointTorqueJump=r.endpointTorqueJump;
+ result.torqueJumpWeight=torqueJumpWeight;
+ result.torqueJumpCost=r.torqueJumpCost;
+end
 category='stage6_swing'; if stage==7, category='stage7_joint'; end
 folder=fullfile(root,'_logs',category,char(datetime('now','Format','yyyyMMdd_HHmmss_SSS')));
 if ~isempty(outputFolder), folder=char(outputFolder); end
@@ -164,8 +170,8 @@ writetable(array2table(data,'VariableNames',names),fullfile(folder,'trajectory.c
    r=simulateSwing(sc);
   else
    count=2*n; st=reshape(x(1:count),n,2)*p.tauMax;
-   sc=[st(end,:);reshape(x(count+1:count+2*(n-2)),[],2)*p.tauMax;st(1,:)];
-   k=count+2*(n-2); ts=Ts*exp(x(k+1)); tf=Tf*exp(x(k+2));
+   sc=reshape(x(count+1:4*n),n,2)*p.tauMax;
+   k=4*n; ts=Ts*exp(x(k+1)); tf=Tf*exp(x(k+2));
    q=initialQ; q(3:8)=q(3:8)+x(k+3:k+8);
    v=initialV+x(k+9:k+16).*[L/timeRef;L/timeRef;ones(6,1)/timeRef];
    r=simulateJoint(st,sc,ts,tf,q,v);
@@ -289,11 +295,14 @@ writetable(array2table(data,'VariableNames',names),fullfile(folder,'trajectory.c
   power=sum(abs(tau.*[state(:,10:11),otherState(:,10:11)]),2);
   cot=trapz(allT,power)/(mass*p.g*max(d,1e-6)); speed=d/duration;
   mc=trapz(allT,(moment/p.tauMax).^2)/duration;
+  jump=sc([1,end],:)-st([end,1],:);
+  jumpCost=mean((jump(:)/p.tauMax).^2);
   tr=struct('time',allT,'phase',phases,'state',state,'otherState',otherState,'torque',tau,'moment',moment,'reaction',reaction,'spring',spring,'foot',feet);
   g=kinematics_stage4(E{1}*q,p); rel=g(13:14)-q(1:2);
-  momentum=bodyMass*v(1); for side=1:2, [~,J]=kinematics_stage4(E{side}*q,p); momentum=momentum+p.linkMass'*J(1:2:12,:)*E{side}*v; end
+  momentum=bodyMass*v(1); for side=1:2, [~,J]=kinematics_stage4(E{side}*q,p); momentum=momentum+p.linkMass'*J([1:2:12,17:2:2*numel(p.linkMass)+4],:)*E{side}*v; end
   r=struct('c',c,'e',e,'trajectory',tr,'swingControls',sc,'stanceControls',st,'speed',speed,'cot',cot,...
-   'cost',100*((speed-targetSpeed)/targetSpeed)^2+cot+mc,'momentCost',mc,'Ts',ts,'Tf',tf,'vx0',momentum/mass,'thetaL',atan2(rel(1),-rel(2)),'r0',norm(rel));
+   'endpointTorqueJump',jump,'torqueJumpCost',jumpCost,...
+   'cost',100*((speed-targetSpeed)/targetSpeed)^2+cot+mc+torqueJumpWeight*jumpCost,'momentCost',mc,'Ts',ts,'Tf',tf,'vx0',momentum/mass,'thetaL',atan2(rel(1),-rel(2)),'r0',norm(rel));
  end
  function [dy,torques,reaction,moment,spring,feet]=jointRhs(t,y,phase,E,st,sc,ts,tf)
    sw=ts+2*tf;

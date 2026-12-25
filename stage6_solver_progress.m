@@ -1,10 +1,11 @@
-function callback=stage6_solver_progress(label,maxIterations,stageName)
+function callback=stage6_solver_progress(label,maxIterations,stageName,physicalViolation)
 % Compact progress shared by lsqnonlin and fmincon.
 if nargin<3, stageName='Stage 6'; end
+if nargin<4, physicalViolation=[]; end
 started=tic;
 lastWidth=0;
 callback=@update;
- function stop=update(~,values,state)
+ function stop=update(x,values,state)
   stop=false;
   if strcmp(state,'done')
    if lastWidth>0, fprintf(1,'\n'); end
@@ -14,7 +15,9 @@ callback=@update;
   if ~strcmp(state,'init') && values.iteration~=1 && mod(values.iteration,5)~=0
    return
   end
-  if isfield(values,'constrviolation')
+  if ~isempty(physicalViolation)
+   detail=sprintf('cost %.6g | physical violation %.6g',values.fval,physicalViolation(x));
+  elseif isfield(values,'constrviolation')
    detail=sprintf('cost %.6g | violation %.3g',values.fval,values.constrviolation);
   elseif isfield(values,'resnorm')
    detail=sprintf('squared violation sum %.6g',values.resnorm);

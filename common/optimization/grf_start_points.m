@@ -75,6 +75,12 @@ while row<count
   fx=balance_grf_within_bounds(trial,lowerFx,upperFx,w,0);
   a(iz)=z; a(ix)=fx;
   [passesScreen,failedCheck]=reachesStance(a);
+  if ~passesScreen && isfield(cfg,'alternateStartTable') && attempt>min(100,maxAttempts/2)
+   % In a shared narrow box accept geometry reachable by either model.
+   toeTable=cfg.alternateStartTable;
+   [passesScreen,failedCheck]=reachesStance(a);
+   toeTable=cfg.toeAngleStartTable;
+  end
   if ~passesScreen
    rejected(failedCheck)=rejected(failedCheck)+1;
    continue;

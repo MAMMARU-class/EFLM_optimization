@@ -21,7 +21,7 @@ for it=1:15
  step=J(13:15,4:6)\err;
  angles=angles-step/max(1,norm(step)/.35);
 end
-offset=reshape(g(1:12),2,6)*p.linkMass/p.m-position(1,:)';
+offset=reshape(g([1:12,17:2*numel(p.linkMass)+4]),2,[])*p.linkMass/p.m-position(1,:)';
 position=position+offset';
 q=[-g(13:14)+b.x(1)*[1;0]+b.z(1)*[0;1];0;angles];
 state=zeros(n,12); acceleration=zeros(n,6); toe=zeros(n,2); torque=zeros(n,4); closure=zeros(n,1); reciprocal=zeros(n,1);
@@ -41,12 +41,12 @@ for i=1:n
  [~,Jplus]=kinematics_stage4(q+dt*v,p);
  [~,Jminus]=kinematics_stage4(q-dt*v,p);
  bias=(Jplus-Jminus)*v/(2*dt);
- biasCom=[p.linkMass'*bias(1:2:12);p.linkMass'*bias(2:2:12)]/p.m;
+ biasCom=[p.linkMass'*bias([1:2:12,17:2:2*numel(p.linkMass)+4]);p.linkMass'*bias([2:2:12,18:2:2*numel(p.linkMass)+4])]/p.m;
  acc=C\([0;0;0;force(i,:)'/p.m-[0;p.g];sdd(i)]-[bias(13:14);0;biasCom;bias(15)]);
- W=[0 0 1 0 0 0;0 0 1 1 0 0;0 0 1 1 1 0;0 0 1 1 1 -1;J(16,:);0 0 1 0 0 0];
- Jc=J(1:12,:);
- inverse=Jc'*(mass.*(Jc*acc+bias(1:12)+repmat([0;p.g],6,1)))...
-  +W'*(p.linkInertia.*(W*acc+[0;0;0;0;bias(16);0]))-J(13:14,:)'*force(i,:)';
+ W=[0 0 1 0 0 0;0 0 1 1 0 0;0 0 1 1 1 0;0 0 1 1 1 -1;J(16,:);0 0 1 0 0 0;repmat(J(16,:),numel(p.linkMass)-6,1)];
+ Jc=J([1:12,17:end],:);
+ inverse=Jc'*(mass.*(Jc*acc+bias([1:12,17:end])+repmat([0;p.g],numel(p.linkMass),1)))...
+  +W'*(p.linkInertia.*(W*acc+[0;0;0;0;bias(16);0;repmat(bias(16),numel(p.linkMass)-6,1)]))-J(13:14,:)'*force(i,:)';
  stopOnset=(p.preload/p.springStopCoefficient)^(1/p.stopExponent);
  springForce=spring_response(max(s(i),0),p)-p.springStopCoefficient*max(stopOnset-s(i),0)^p.stopExponent;
  inverse=inverse+J(15,:)'*springForce;
@@ -69,7 +69,7 @@ r=struct('c',c,'ceq',ceq,'maxViolation',max([0;c;abs(ceq)]),'body',b,'time',t,..
  's',s,'sd',sd,'springControls',spring,'torque',torque,'com',position,'cot',cot,'objective',stage1_target_cost(b.speed,cot,cfg));
 end
 function [err,C]=positionSystem(g,J,position,s,p)
-Jcom=[p.linkMass'*J(1:2:12,:);p.linkMass'*J(2:2:12,:)]/p.m;
+Jcom=[p.linkMass'*J([1:2:12,17:2:2*numel(p.linkMass)+4],:);p.linkMass'*J([2:2:12,18:2:2*numel(p.linkMass)+4],:)]/p.m;
 C=[J(13:14,:);0 0 1 0 0 0;Jcom;J(15,:)];
-err=[g(13:14);0;reshape(g(1:12),2,6)*p.linkMass/p.m-position;g(15)-p.L3-s];
+err=[g(13:14);0;reshape(g([1:12,17:2*numel(p.linkMass)+4]),2,[])*p.linkMass/p.m-position;g(15)-p.L3-s];
 end

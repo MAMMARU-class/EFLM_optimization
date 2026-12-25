@@ -4,10 +4,10 @@ function [acc,u,rc,res]=motion_equation_stage4(q,v,F,p)
 [g,J]=kinematics_stage4(q,p); dt=1e-4/max(1,norm(v));
 gp=kinematics_stage4(q+dt*v,p); gm=kinematics_stage4(q-dt*v,p);
 bias=(gp-2*g+gm)/dt^2;
-masses=repelem(p.linkMass,2); Jc=J(1:12,:);
-W=[0 0 1 0 0 0;0 0 1 1 0 0;0 0 1 1 1 0;0 0 1 1 1 -1;J(16,:);0 0 1 0 0 0];
+masses=repelem(p.linkMass,2); Jc=J([1:12,17:end],:);
+W=[0 0 1 0 0 0;0 0 1 1 0 0;0 0 1 1 1 0;0 0 1 1 1 -1;J(16,:);0 0 1 0 0 0;repmat(J(16,:),numel(p.linkMass)-6,1)];
 M=Jc'*(masses.*Jc)+W'*(p.linkInertia.*W);
-h=Jc'*(masses.*(bias(1:12)+repmat([0;p.g],6,1)))+W'*(p.linkInertia.*[0;0;0;0;bias(16);0]);
+h=Jc'*(masses.*(bias([1:12,17:end])+repmat([0;p.g],numel(p.linkMass),1)))+W'*(p.linkInertia.*[0;0;0;0;bias(16);0;repmat(bias(16),numel(p.linkMass)-6,1)]);
 s=g(15)-p.L3;
 stopOnset=(p.preload/p.springStopCoefficient)^(1/p.stopExponent);
 stopReaction=p.springStopCoefficient*max(stopOnset-s,0)^p.stopExponent;

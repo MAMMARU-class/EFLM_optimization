@@ -21,6 +21,7 @@ end
 if nargin<2 || isempty(maxIterations), maxIterations=100; end
 outputFolder='';
 recoveryRounds=10;
+matchEndpointTorque=false;
 if isstruct(maxIterations)
  options=maxIterations;
  defaults=struct;
@@ -31,6 +32,7 @@ if isstruct(maxIterations)
  defaults.matchFootVelocity = true;    % match endpoint foot velocity
  defaults.matchFootAcceleration = false; % match endpoint foot acceleration
  defaults.matchTorqueRate = false;      % match torque time derivatives
+ defaults.matchEndpointTorque = false; % optionally restore hard stance/swing torque matching
  defaults.allowLegacySource = false;   % allow the original spring mass model
  defaults.outputFolder = '';           % optional pipeline output destination
  for name=fieldnames(options)'
@@ -43,6 +45,7 @@ if isstruct(maxIterations)
  matchFootVelocity=defaults.matchFootVelocity;
  allowLegacySource=defaults.allowLegacySource;
  matchTorqueRate=defaults.matchTorqueRate;
+ matchEndpointTorque=defaults.matchEndpointTorque;
  feasibilityFirst=defaults.feasibilityFirst;
  recoveryRounds=defaults.recoveryRounds;
  outputFolder=defaults.outputFolder;
@@ -61,7 +64,7 @@ assert(seed.result.simplified.valid,'Stage 6 requires a geometrically valid Stag
 assert(seed.result.controlCount==size(seed.result.simplified.controls,1),...
  'Stage 5 control count does not match the saved spline.');
 source=load(fullfile(seed.result.stanceFolder,'result.mat'),'result');
-merged=isfield(source.result.parameters,'springMassMergedIntoL2') && ...
+merged=isfield(source.result.parameters,'splitSpring') || isfield(source.result.parameters,'springMassMergedIntoL2') && ...
  source.result.parameters.springMassMergedIntoL2;
 assert(merged || allowLegacySource,...
  'This Stage 5 result uses the original spring mass model. Set allowLegacySource=true to match it.');
@@ -81,7 +84,7 @@ fprintf('Stage 6 settings | foot controls %d | inverse dynamics | recovery round
  seed.result.controlCount,recoveryRounds);
 [result,folder]=run_stage4_swing_optimization(seed.result.stanceFolder,maxIterations,false,warm,[],...
  matchFootAcceleration,struct('allowLegacySource',allowLegacySource,...
- 'matchTorqueRate',matchTorqueRate,'matchFootVelocity',matchFootVelocity,...
+ 'matchEndpointTorque',matchEndpointTorque,'matchTorqueRate',matchTorqueRate,'matchFootVelocity',matchFootVelocity,...
  'feasibilityFirst',feasibilityFirst,'recoveryRounds',recoveryRounds,'outputFolder',outputFolder));
 result.forwardDynamics=false;
 result.stage=6;

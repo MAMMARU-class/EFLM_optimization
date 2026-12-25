@@ -25,7 +25,7 @@ biasToe=biasC-CY*rate(4)^2;
 biasSpringAngle=(K*d)'*(biasD-biasA)/lengthSpring^2 ...
  -2*(Jlength*v)*rate(5)/lengthSpring;
 along=[axis(angle(1)),thigh,shank,foot,unit,axis(angle(6))];
-inPlaneCOM=along.*p.linkCOM(:,1)'-K*along.*p.linkCOM(:,2)';
+inPlaneCOM=along.*p.linkCOM(1:6,1)'-K*along.*p.linkCOM(1:6,2)';
 origins=cat(3,translation,translation,JB,JC,JA,translation);
 originBias=[zeros(2,2),biasB,biasC,biasA,zeros(2,1)];
 Jc=zeros(12,6); bias=zeros(12,1);
@@ -36,10 +36,17 @@ for link=1:6
  bias(rows)=originBias(:,link)-offset*rate(link)^2;
 end
 bias(9:10)=bias(9:10)+K*inPlaneCOM(:,5)*biasSpringAngle;
+if numel(p.linkMass)==7
+ W(7,:)=W(5,:);
+ rate(7)=rate(5);
+ offset=-unit*p.linkCOM(7,1)+K*unit*p.linkCOM(7,2);
+ Jc(13:14,:)=JD+(K*offset)*W(7,:);
+ bias(13:14)=biasD-offset*rate(7)^2+K*offset*biasSpringAngle;
+end
 mass=repelem(p.linkMass,2);
 M=Jc'*(mass.*Jc)+W'*(p.linkInertia.*W);
-h=Jc'*(mass.*(bias+repmat([0;p.g],6,1)))...
- +W'*(p.linkInertia.*[0;0;0;0;biasSpringAngle;0]);
+h=Jc'*(mass.*(bias+repmat([0;p.g],numel(p.linkMass),1)))...
+ +W'*(p.linkInertia.*[0;0;0;0;biasSpringAngle;0;repmat(biasSpringAngle,numel(p.linkMass)-6,1)]);
 s=lengthSpring-p.L3;
 stopOnset=(p.preload/p.springStopCoefficient)^(1/p.stopExponent);
 force=spring_response(max(s,0),p)-p.springStopCoefficient*max(stopOnset-s,0)^p.stopExponent;

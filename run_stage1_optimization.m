@@ -3,8 +3,19 @@ function [result,folder]=run_stage1_optimization(overrides)
 % Resume with struct('resumeFolder',folder). Before narrow search begins,
 % broadStarts, localStarts and narrowCenterCount can be changed.
 % Use finishBroadEarly=true to continue from completed broad chunks.
+% run_stage1_optimization('both') shares every start between spring and rigid.
+if nargin>0 && (ischar(overrides) || isstring(overrides))
+    overrides=struct('mode',char(overrides));
+end
+both=nargin>0 && isfield(overrides,'mode');
+if both
+    assert(strcmpi(overrides.mode,'both'),'Expected mode ''both''.');
+    overrides=rmfield(overrides,'mode');
+elseif nargin>0 && isfield(overrides,'resumeFolder') && ~isempty(overrides.resumeFolder)
+    both=isfile(fullfile(overrides.resumeFolder,'both.mat'));
+end
 if nargin<1 || (isstruct(overrides) && isscalar(overrides) && ...
-        (isfield(overrides,'springEnabled') || isfield(overrides,'legCount') || ...
+        (both || isfield(overrides,'springEnabled') || isfield(overrides,'legCount') || ...
          isfield(overrides,'adaptiveSwing') || isfield(overrides,'flightTime') || ...
          isfield(overrides,'diagnosticLogging')) && ...
         (~isfield(overrides,'resumeFolder') || isempty(overrides.resumeFolder)))
@@ -28,7 +39,7 @@ if nargin<1 || (isstruct(overrides) && isscalar(overrides) && ...
     overrides.narrowCenterCount = 3;         % maximum number of disjoint narrow boxes
     overrides.save_interval = 2000;          % completed starts per checkpoint
     overrides.swingCheckInterval = 5000;    % completed starts per swing check
-    overrides.initialSwingCheckInterval = 1000; % until the first verified swing
+    overrides.initialSwingCheckInterval = 1000; % single-model runs only, until first verified swing
     overrides.resumeFolder = '';
     overrides.nodes = 121;                   % broad stance evaluation nodes
     overrides.narrowNodes = 1201;
@@ -72,5 +83,9 @@ if isfield(overrides,'adaptiveSwing') && isequal(overrides.adaptiveSwing,true) &
 end
 root=fileparts(mfilename('fullpath'));
 addpath(genpath(fullfile(root,'common')),fullfile(root,'stage1_point_mass'));
-[result,folder]=run_grf_optimization(overrides,root);
+if both
+    [result,folder]=run_grf_both(overrides,root);
+else
+    [result,folder]=run_grf_optimization(overrides,root);
+end
 end
