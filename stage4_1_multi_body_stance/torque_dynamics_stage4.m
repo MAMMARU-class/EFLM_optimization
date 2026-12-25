@@ -1,4 +1,4 @@
-function [dy,loads,toePosition,terms]=torque_dynamics_stage4(y,torque,p)
+function [dy,loads,toePosition,terms]=torque_dynamics_stage4(y,torque,p,termsOnly)
 % Forward dynamics with fixed toe and body pitch, using planar link Jacobians.
 q=y(1:6); v=y(7:12); hip=q(1:2);
 W=[0 0 1 0 0 0;0 0 1 1 0 0;0 0 1 1 1 0;0 0 1 1 1 -1;zeros(1,6);0 0 1 0 0 0];
@@ -54,6 +54,9 @@ if nargout>3
  terms=struct('mass',M,'bias',h,'passive',input,'toeJacobian',Jtoe,'toeBias',biasToe,...
   'springJacobian',Jlength,'springBias',unit'*(biasD-biasA)+...
   (norm((JD-JA)*v)^2-(Jlength*v)^2)/lengthSpring);
+end
+if nargin>=4 && termsOnly
+ dy=[]; loads=[]; toePosition=(hip+B+BC+CY)'; return
 end
 constraintBias=[biasToe;0];
 if rigid

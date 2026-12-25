@@ -7,7 +7,7 @@ function [result,folder]=run_stage5_swing_motion(stanceFolder,controlCount,maxIt
 defaults=struct;
 
 % Swing trajectory and per-start optimization.
-defaults.controlCount = 21;          % B-spline control points per trajectory
+defaults.controlCount = 11;          % B-spline control points per trajectory
 defaults.maxIterations = 100;        % fmincon iterations for each start
 defaults.feasibilityFirst = false;    % restore constraints before minimizing inertia
 defaults.matchAcceleration = false; % match endpoint position/velocity; leave acceleration free

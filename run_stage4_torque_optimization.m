@@ -25,7 +25,9 @@ cfg=seed.settings; p=robot_parameters('multi_body_merged_spring');
 p.springEnabled=~isfield(cfg,'springEnabled') || cfg.springEnabled;
 if ~isfield(cfg,'useParallel'), cfg.useParallel=true; end
 if ~isfield(cfg,'parallelWorkers'), cfg.parallelWorkers=20; end
-cfg=prepare_optional_optimization_pool(cfg,'Stage 4 parallel finite differences');
+if maxIterations>0
+ cfg=prepare_optional_optimization_pool(cfg,'Stage 4 parallel finite differences');
+end
 % Keep the selected Stage 1 run's physical search box for recovery and
 % performance, including its minimum-period constraint.
 sourceGaitBounds=[cfg.lower(1:5);cfg.upper(1:5)];
@@ -126,6 +128,15 @@ if adjustGait
  x0=[x0,(gait0-gaitLower)./gaitWidth];
  lower=[lower,zeros(1,5)]; upper=[upper,ones(1,5)];
 end
+springStart=isfield(p,'springEnabled') && p.springEnabled && initialForceZero;
+springScale=[(p.preload/p.springStopCoefficient)^(1/p.stopExponent),.03];
+accelerationLimit=10;
+hasSpringSeed=~isempty(restart) && isfield(prior.final,'springStartScale');
+if hasSpringSeed
+ firstSpring=numel(restart)-5*double(adjustGait)-1;
+ savedSpring=restart(firstSpring:firstSpring+1).*prior.final.springStartScale;
+ restart(firstSpring:firstSpring+1)=[];
+end
 if ~isempty(restart)
  extra=1+5*double(adjustGait);
  oldCount=(numel(restart)-extra)/2;
@@ -141,6 +152,28 @@ if ~isempty(restart)
  end
 end
 x0=max(lower,min(upper,x0));
+if springStart
+ idx=2*count+1;
+ if hasSpringSeed
+  zSpring=savedSpring./springScale;
+ else
+  seedGait=gait0;
+  if adjustGait, seedGait=gaitLower+x0(idx+1:end).*gaitWidth; end
+  seedVz=x0(idx);
+  springOpts=optimoptions('lsqnonlin','Display','off','MaxIterations',40,...
+   'FiniteDifferenceStepSize',1e-4,'TypicalX',[1 1]);
+  % Resolve both sides of the preload transition before local refinement.
+  offsets=linspace(-1,1,81);
+  scores=arrayfun(@(offset)norm(springResidual([offset 0])),offsets);
+  [~,bestOffset]=min(scores);
+  zSpring=lsqnonlin(@springResidual,[offsets(bestOffset) 0],[-1 -1],[1 1],springOpts);
+  [~,seedTorque]=springResidual(zSpring);
+  x0([1 count+1])=max(-1,min(1,seedTorque'/p.tauMax));
+ end
+ x0=[x0(1:idx),max(-1,min(1,zSpring)),x0(idx+1:end)];
+ lower=[lower(1:idx),-1,-1,lower(idx+1:end)];
+ upper=[upper(1:idx),1,1,upper(idx+1:end)];
+end
 T=b.T; Ts=b.Ts; Tf=b.Tf;
 forceScale=p.m*p.g; tolerance=1e-5;
 referenceBody=seed.final.body;
@@ -302,6 +335,7 @@ render_stage4_torque_outputs(folder);
    'integration duration','minimum period','initial closure'};
   if isfield(p,'fixedSwing'), names{end+1}='fixed swing clearance'; end
   names{end+1}='minimum flight time';
+  if springStart, names{end+1}='initial spring acceleration'; end
   [violation,worst]=max(trial.c);
   equality=max(abs(trial.ceq));
   if trial.completed && trial.maxViolation<=tolerance
@@ -370,7 +404,9 @@ render_stage4_torque_outputs(folder);
   polynomials=polynomialBasis*coefficients;
   vz0=y(2*count+1);
   gait=gait0;
-  if adjustGait, gait=gaitLower+y(2*count+2:end).*gaitWidth; end
+  if adjustGait, gait=gaitLower+y(end-4:end).*gaitWidth; end
+  startPair=[0 0];
+  if springStart, startPair=y(2*count+(2:3)).*springScale; end
   vx0=gait(1); stanceTime=gait(4);
   if directFlight
    flightTime=gait(5); period=stanceTime+flightTime;
@@ -379,12 +415,12 @@ render_stage4_torque_outputs(folder);
   else
    period=stanceTime/gait(5); flightTime=period-stanceTime;
   end
-  if adjustGait
-   [pose,map,center,closure]=startGeometry(gait);
+  if adjustGait || springStart
+   [pose,map,center,closure]=startGeometry(gait,startPair(1));
   else
    pose=q0; map=initialMap; center=com0; closure=0;
   end
-  vel0=map\[0;0;0;vx0;vz0;0];
+  vel0=map\[0;0;0;vx0;vz0;startPair(2)];
   state0=[pose;vel0;0;0;0];
   relTol=1e-6; step=stanceTime/30;
   if hardEqualities, relTol=1e-7; step=stanceTime/60; end
@@ -433,6 +469,11 @@ render_stage4_torque_outputs(folder);
   end
   flightLowerResidual=(minimumFlightTime-flightTime)/minimumFlightTime;
   c=[c;flightLowerResidual]; nodes=[nodes;flightLowerResidual];
+  if springStart
+   startAcc=springAcceleration(state0(1:12),tau(1,:));
+   accResidual=abs(startAcc)/accelerationLimit-1;
+   c=[c;accResidual]; nodes=[nodes;accResidual];
+  end
   impulse=state(end,13:14);
   verticalMoment=state(end,15);
   heightResidual=vz0*period-p.g*period^2/2+(period*impulse(2)-verticalMoment)/p.m;
@@ -464,6 +505,10 @@ render_stage4_torque_outputs(folder);
    'heightResidual',heightResidual,'speed',speed,'cot',cot,'c',c,'ceq',e,...
    'nodeConstraints',nodes,'gaitCost',gaitCost,'referenceCost',referenceCost,'forceCost',forceCost,...
    'objective',gaitCost+referenceWeight*referenceCost,'maxViolation',max([0;c;abs(e)]));
+  if springStart
+   r.springStartScale=springScale;
+   r.initialSpringAcceleration=startAcc;
+  end
   function dy=rhs(time,y)
    scaled=time/stanceTime*spanCount;
    span=min(spanCount,max(1,floor(scaled)+1));
@@ -478,18 +523,34 @@ render_stage4_torque_outputs(folder);
    terminal=1; direction=-1;
   end
  end
- function [pose,map,center,closure]=startGeometry(gait)
+ function [res,tor]=springResidual(zs)
+  dsPair=zs(:)'.*springScale;
+  [qs,vsMap]=startGeometry(seedGait,dsPair(1));
+  ys=[qs;vsMap\[0;0;0;seedGait(1);seedVz;dsPair(2)]];
+  % At fixed state the contact force is affine in the two motor torques.
+  [~,f0]=torque_dynamics_stage4(ys,[0;0],p);
+  [~,fh]=torque_dynamics_stage4(ys,[1;0],p);
+  [~,fk]=torque_dynamics_stage4(ys,[0;1],p);
+  response=[fh(1:2)-f0(1:2);fk(1:2)-f0(1:2)]';
+  tor=-pinv(response)*f0(1:2)';
+  res=[tor/p.tauMax;zs(:);springAcceleration(ys,tor)/accelerationLimit];
+ end
+ function acc=springAcceleration(ys,tor)
+  [rate,~,~,terms]=torque_dynamics_stage4(ys,tor,p);
+  acc=terms.springJacobian*rate(7:12)+terms.springBias;
+ end
+ function [pose,map,center,closure]=startGeometry(gait,displacement)
   hip=[-gait(3)*sin(gait(2));gait(3)*cos(gait(2))];
   pose=[hip;0;q0(4:6)];
   for iteration=1:18
    [g,jacobian]=kinematics_stage4(pose,p);
-   err=[g(13:14);g(15)-p.L3];
+   err=[g(13:14);g(15)-p.L3-displacement];
    if norm(err,inf)<1e-11, break; end
    delta=jacobian(13:15,4:6)\err;
    pose(4:6)=pose(4:6)-delta/max(1,norm(delta)/.25);
   end
   [g,jacobian]=kinematics_stage4(pose,p);
-  closure=norm([g(13:14);g(15)-p.L3],inf)/p.lengthScale;
+  closure=norm([g(13:14);g(15)-p.L3-displacement],inf)/p.lengthScale;
   jacCOM=[p.linkMass'*jacobian(1:2:12,:);p.linkMass'*jacobian(2:2:12,:)]/p.m;
   map=[jacobian(13:14,:);0 0 1 0 0 0;jacCOM;jacobian(15,:)];
   center=reshape(g(1:12),2,6)*p.linkMass/p.m;
@@ -522,8 +583,10 @@ render_stage4_torque_outputs(folder);
   end
   fprintf(fid,'Initial violation: %.9g\nFinal violation: %.9g\nIntegrated time [s]: %.9g of %.9g\n',...
    result.initial.maxViolation,r.maxViolation,r.time(end),r.stanceTime);
-  fprintf(fid,'Impulse [N s]: %s\nHeight periodic residual [m]: %.9g\nSpeed [m/s]: %.9g\nCoT: %.9g\n',...
-   mat2str(r.impulse,9),r.heightResidual,r.speed,r.cot);
+  fprintf(fid,'Impulse [N s]: %s\nHeight periodic residual [m]: %.9g\n',...
+   mat2str(r.impulse,9),r.heightResidual);
+  write_gait_summary(fid,r.speed,r.cot,r.maxViolation,r.stanceTime,r.flightTime,...
+   r.vx0,r.gait(2),r.gait(3));
   fprintf(fid,'Objective mode: %s\nSpeed and CoT references: %.12g %.12g\n',...
    objectiveMode,cfg.targetSpeed,cfg.targetCoT);
   if strcmp(objectiveMode,'match_stage1_speed')
@@ -534,6 +597,9 @@ render_stage4_torque_outputs(folder);
   fprintf(fid,'Minimum gait period [s]: %.9g\nInitial COM horizontal speed bounds [m/s]: %s\n',cfg.minGaitDuration,mat2str([cfg.lower(1),cfg.upper(1)]));
   fprintf(fid,'Final gait period [s]: %.9g\n',result.final.period);
   fprintf(fid,'Terminal spring displacement band [m]: +/-%.9g\n',cfg.terminalSpringTolerance);
+  if springStart
+   fprintf(fid,'Initial spring displacement [m], velocity [m/s], acceleration [m/s^2]: %.12g %.12g %.12g\n',r.spring(1,:),r.initialSpringAcceleration);
+  end
   fprintf(fid,'Minimum and terminal spring displacement [m]: %.9g %.9g\n',...
    min(r.spring(:,1)),r.spring(end,1));
   fprintf(fid,'Stage 1 reference weight: %.9g\nStage 1 tracking cost initial/final: %.9g %.9g\n', ...

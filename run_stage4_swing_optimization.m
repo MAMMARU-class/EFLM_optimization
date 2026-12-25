@@ -24,6 +24,11 @@ directFromStance=isstruct(search) && isfield(search,'directFromStance') && searc
 matchTorqueRate=~(isstruct(search) && isfield(search,'matchTorqueRate') && ~search.matchTorqueRate);
 matchFootVelocity=~(isstruct(search) && isfield(search,'matchFootVelocity') && ~search.matchFootVelocity);
 feasibilityFirst=isstruct(search) && isfield(search,'feasibilityFirst') && search.feasibilityFirst;
+recoveryRounds=10;
+if isstruct(search) && isfield(search,'recoveryRounds')
+ recoveryRounds=search.recoveryRounds;
+end
+validateattributes(recoveryRounds,{'numeric'},{'scalar','integer','positive','finite'});
 stage7=jointRun && isstruct(search) && isfield(search,'stage7') && search.stage7;
 rigidStage7=stage7 && isfield(fixed,'springEnabled') && ~fixed.springEnabled;
 if stage7
@@ -41,7 +46,8 @@ else
  massModel='multi_body';
 end
 leg=robot_parameters(massModel);
-assert(max(abs(stance.spring([1,end],1)))<1e-5,...
+useSpringBoundary=isfield(stance,'springStartScale');
+assert(useSpringBoundary || max(abs(stance.spring([1,end],1)))<1e-5,...
  'Swing spring release requires both stance boundary displacements below 0.01 mm.');
 bodyMass=sum(leg.linkMass([1,6]));
 bodyFirstMoment=leg.linkCOM([1,6],:)'*leg.linkMass([1,6]);
@@ -58,7 +64,14 @@ stepDistance=stance.speed*step;
 for i=1:2
  j=endpoints(i); y=stance.state(j,1:12)';
  [dy,~,~]=torque_dynamics_stage4(y,stance.tau(j,:),fixed);
- [relative,velocity,acceleration]=unloadedSwingBoundary(y,dy);
+ if useSpringBoundary
+  [~,~,position,terms]=torque_dynamics_stage4(y,stance.tau(j,:),fixed);
+  relative=position-y(1:2)';
+  velocity=(terms.toeJacobian*y(7:12)-y(7:8))';
+  acceleration=(terms.toeJacobian*dy(7:12)+terms.toeBias-dy(7:8))';
+ else
+  [relative,velocity,acceleration]=unloadedSwingBoundary(y,dy);
+ end
  xy=relative;
  radius=norm(xy); radialRate=dot(xy,velocity)/radius;
  angleRate=(-xy(2)*velocity(1)+xy(1)*velocity(2))/radius^2;
@@ -131,6 +144,11 @@ if ~isempty(simplifiedCount)
  result=struct('stage',5,'stanceFolder',stanceFolder,'controlCount',simplifiedCount,...
   'simplified',simplified,'searchSettings',rmfield(cfg,'hipTrajectory'));
  save(fullfile(folder,'result.mat'),'result');
+ fid=fopen(fullfile(folder,'report.txt'),'w');
+ fprintf(fid,'Stage 5 simplified swing\nValid: %d\nCoT scope: Stage 4 stance work only\n',simplified.valid);
+ write_gait_summary(fid,stance.speed,stance.cot,simplified.maxViolation,Ts,Tf,...
+  stance.vx0,stance.gait(2),stance.gait(3));
+ fclose(fid);
  writetable(table(simplified.t,simplified.l,simplified.theta,simplified.foot(:,1),simplified.foot(:,2),...
   simplified.q(:,1),simplified.q(:,2),simplified.qd(:,1)*30/pi,simplified.qd(:,2)*30/pi,...
   'VariableNames',{'time','legLength','legAngle','footX','footZ','hipAngle','kneeAngle','hipRPM','kneeRPM'}),...
@@ -161,8 +179,12 @@ footBoundaryRows=1:6;
 if ~matchFootAcceleration, footBoundaryRows=[1,2,4,5]; end
 if ~matchFootVelocity, footBoundaryRows=[1,4]; end
 [footBase,footFree]=boundarySpline(footCount,footBoundary,footBoundaryRows);
-% The unloaded swing spring is held at its nominal displacement.
+% Prescribe the spring near the joins and keep the interior unloaded.
 springBase=zeros(springCount,1); springFree=zeros(springCount,0);
+if useSpringBoundary
+ springEdges=[stance.spring(end,:) 0;stance.spring(1,:) stance.initialSpringAcceleration];
+ springBase=boundarySpline(springCount,reshape(springEdges',[],1),1:6);
+end
 if directFromStance
  u=linspace(0,1,201)'; initialMesh=phaseSpline(footCount,u);
  path=(1-u)*footBoundary(1,:)+u*footBoundary(4,:);
@@ -177,6 +199,17 @@ else
  fit=(initialMesh.B*footFree)\([simplified.l,simplified.theta]-initialMesh.B*footBase);
 end
 variableLower=-inf(numel(fit),1); variableUpper=inf(numel(fit),1);
+if ~jointRun
+ freeRows=find(any(footFree,2));
+ freeCount=size(footFree,2);
+ assert(all(footBase(~any(footFree,2),2)>=-pi/2 & ...
+  footBase(~any(footFree,2),2)<=pi/2),...
+  'Fixed swing angle controls exceed the [-90, 90] degree range.');
+ variableLower(freeCount+(1:freeCount))=-pi/2-footBase(freeRows,2);
+ variableUpper(freeCount+(1:freeCount))= pi/2-footBase(freeRows,2);
+ fit(:,2)=max(variableLower(freeCount+(1:freeCount)),...
+  min(variableUpper(freeCount+(1:freeCount)),fit(:,2)));
+end
 if useStage5Basis
  geometry=exact_polar_geometry([fixed.jointUpper(2);fixed.jointLower(2)],[0;0],leg);
  lengthLower=geometry.R(1); lengthUpper=geometry.R(2);
@@ -255,7 +288,7 @@ if maxIterations==0
 elseif feasibilityFirst && ~jointRun
  slack=0;
  candidate=initial;
- for refinement=1:3
+ for refinement=1:recoveryRounds
   fprintf('Stage 6 round %d | coarse feasibility recovery | %d nodes\n',...
    refinement,numel(objectiveGrid.time));
   if refinement==1 && ~(~isempty(swingSeed) && ...
@@ -270,7 +303,7 @@ elseif feasibilityFirst && ~jointRun
   initialRho=max([0;c;abs(e)]);
   phaseOptions=optimoptions(options,'Display','off','OutputFcn',...
    stage6_solver_progress(sprintf('round %d | 1/3 recovery fmincon',refinement),maxIterations));
-  [augmented,~,flag,solver]=fmincon(@(z)z(end),...
+  [augmented,~,flag,solver]=fmincon(@stage6RecoveryObjective,...
    [candidate;initialRho],[],[],[],[],[variableLower;0],...
    [variableUpper;inf],@feasibilityConstraints,phaseOptions);
   recovered=augmented(1:end-1);
@@ -419,6 +452,9 @@ result.feasibilityFirst=feasibilityFirst;
 result.stage6Phases=stage6Phases;
 result.auditNodesPerPhase=auditNodes;
 result.initialFootControls=footBase+footFree*fit;
+result.vx0=stance.vx0;
+result.thetaL=stance.gait(2);
+result.r0=stance.gait(3);
 category='stage6_swing';
 if jointRun, category='stage4_joint'; end
 if stage7
@@ -426,6 +462,24 @@ if stage7
  result.momentWeight=1; result.speedWeight=100; result.cotWeight=1;
  result.normalizedMomentCost=trapz(trajectory.time,(1-.5*(trajectory.phase~=2)).*...
   (trajectory.moment/fixed.tauMax).^2)/(step*timeScale);
+ % Recover the actual initial stance geometry and whole-body COM velocity.
+ [~,~,correction,~,~]=decode(x);
+ [offset,offsetV,offsetA]=hipCorrection(Tf,correction,distance);
+ hip=stance.state(1,1:2)+[stepDistance,0]+offset;
+ hv=(stance.state(1,7:8)+offsetV)/timeScale;
+ relative=stance.toe(1,:)+[distance,0]-hip;
+ s0=stance.spring(1,1);
+ sd0=ppval(stanceSpringRate,0)/timeScale;
+ [qs,vs]=solveLeg(relative,-hv,[0,0],s0,sd0,0,hip,hv,offsetA/timeScale^2);
+ [~,Js]=kinematics_stage4(qs',leg);
+ swingIndex=find(trajectory.phase==2,1);
+ swingState=trajectory.state(swingIndex,:);
+ [~,Jw]=kinematics_stage4(swingState(1:6)',leg);
+ stanceCOMVelocity=leg.linkMass'*Js(1:2:12,:)*vs';
+ swingCOMVelocity=leg.linkMass'*Jw(1:2:12,:)*swingState(7:12)';
+ result.vx0=(bodyMass*hv(1)+stanceCOMVelocity+swingCOMVelocity)/(bodyMass+2*sum(leg.linkMass));
+ result.thetaL=atan2(relative(1),-relative(2));
+ result.r0=norm(relative);
 end
 folder=fullfile(root,'_logs',category,char(datetime('now','Format','yyyyMMdd_HHmmss_SSS')));
 if isstruct(search) && isfield(search,'outputFolder') && ~isempty(search.outputFolder)
@@ -433,6 +487,14 @@ if isstruct(search) && isfield(search,'outputFolder') && ~isempty(search.outputF
 end
 mkdir(folder);
 save(fullfile(folder,'result.mat'),'result');
+if ~jointRun
+ fid=fopen(fullfile(folder,'report.txt'),'w');
+ fprintf(fid,'Stage 6 multi-body swing\nValid: %d\nCoT scope: stance and swing work\nSwing CoT: %.15g\n',...
+  result.swingConstraintsSatisfied,result.cot);
+ write_gait_summary(fid,result.speed,stance.cot+result.cot,result.maxViolation,...
+  result.stanceTime,result.flightTime,result.vx0,result.thetaL,result.r0);
+ fclose(fid);
+end
 writetable(table(trajectory.time,trajectory.phase,trajectory.foot(:,1),trajectory.foot(:,2),...
  trajectory.state(:,4),trajectory.state(:,5),trajectory.state(:,6),...
  trajectory.state(:,10),trajectory.state(:,11),trajectory.state(:,12),...
@@ -474,6 +536,18 @@ fprintf('Result: %s, speed %.6g, maximum sampled normalized violation %.6g\n',fo
   [limits,equalities]=constraints(z(1:end-1));
   c=[limits;equalities;-equalities]-z(end);
   e=[];
+ end
+ function value=stage6RecoveryObjective(z)
+  [limits,equalities]=constraints(z(1:end-1));
+  violations=[max(limits,0);abs(equalities)];
+  % Keep the maximum violation twice as important as all other terms combined.
+  otherCount=numel(violations)-1;
+  if otherCount>0
+   otherMean=(sum(violations)-max(violations))/otherCount;
+  else
+   otherMean=0;
+  end
+  value=z(end)+0.5*otherMean;
  end
  function [coeff,spring,correction,scale,distance]=decode(y)
   correction=zeros(18,1); scale=1; distance=stepDistance;

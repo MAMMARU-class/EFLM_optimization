@@ -8,13 +8,28 @@ model=validatestring(model,{'spring','rigid'});
 defaults=struct('stage1Folder','','stage4Iterations',200,'stage4Controls',21,...
  'stage5Options',struct('feasibilityFirst',true),...
  'stage6Options',struct('feasibilityFirst',true,'matchFootAcceleration',false,...
- 'matchTorqueRate',false),'stage7Iterations',500,'logRoot','');
+ 'matchTorqueRate',false),'stage7Iterations',500,'logRoot','',...
+ 'reuseThroughStage',0);
 for key=fieldnames(options)'
  assert(isfield(defaults,key{1}),'Unknown pipeline option: %s',key{1});
  defaults.(key{1})=options.(key{1});
 end
 root=fileparts(mfilename('fullpath'));
+reuseThrough=defaults.reuseThroughStage;
+assert(ismember(reuseThrough,[0,1,4,5,6]) && (lastStage==7 || reuseThrough==0),...
+ 'reuseThroughStage must be 0, 1, 4, 5, or 6 and requires Stage 1 to 7.');
+reuseFolder='';
+if reuseThrough>0
+ reuseRoot=defaults.logRoot;
+ if isempty(reuseRoot), reuseRoot=fullfile(root,'_logs'); end
+ runs=dir(fullfile(char(reuseRoot),'stage1_to_stage7',[model '_*']));
+ runs=runs([runs.isdir]);
+ assert(~isempty(runs),'No previous %s pipeline exists in the selected log root.',model);
+ [~,order]=sort(string({runs.name}),'descend');
+ reuseFolder=fullfile(runs(order(1)).folder,runs(order(1)).name);
+end
 source=char(defaults.stage1Folder);
+if ~isempty(reuseFolder), source=fullfile(reuseFolder,'stage1'); end
 if isempty(source), source=latestSource(); end
 settings=load(fullfile(source,'settings.mat'),'cfg');
 elastic=~isfield(settings.cfg,'springEnabled') || settings.cfg.springEnabled;
@@ -33,10 +48,40 @@ pipeline=struct('model',model,'sourceFolder',source,'status','started','stage1Fo
 if lastStage==7, pipeline.stage7Folder=''; end
 saveState();
 try
+ if reuseThrough>0
+  pipeline.reusedFrom=reuseFolder;
+  for stage=[1,4,5,6]
+   if stage>reuseThrough, continue; end
+   name=sprintf('stage%d',stage);
+   priorFolder=fullfile(reuseFolder,name);
+   prior=load(fullfile(priorFolder,'result.mat'),'result');
+   if stage==4, valid=prior.result.valid;
+   elseif stage==5, valid=prior.result.simplified.valid;
+   elseif stage==6, valid=prior.result.swingConstraintsSatisfied;
+   else, valid=true;
+   end
+   assert(valid,'The latest pipeline has no valid Stage %d result to reuse.',stage);
+   destination=fullfile(folder,name);
+   [ok,message]=copyfile(priorFolder,destination);
+   assert(ok,'Cannot copy Stage %d: %s',stage,message);
+   copied=prior.result;
+   if stage>=4, copied.sourceFolder=pipeline.stage1Folder; end
+   if stage>=5, copied.stanceFolder=pipeline.stage4Folder; end
+   if stage==6, copied.stage5Folder=pipeline.stage5Folder; end
+   result=copied; %#ok<NASGU>
+   save(fullfile(destination,'result.mat'),'result');
+   pipeline.([name 'Folder'])=destination;
+   fprintf('Pipeline %s | copied Stage %d from %s\n',model,stage,reuseFolder);
+  end
+  saveState();
+ end
+ if reuseThrough<4
  fprintf('Pipeline %s | exporting Stage 1: %s\n',model,source);
  if lastStage==7
   pipeline.stage1Folder=fullfile(folder,'stage1'); saveState();
-  [~,pipeline.stage1Folder]=export_stage1_checkpoint_best(source,pipeline.stage1Folder); saveState();
+  if reuseThrough<1
+   [~,pipeline.stage1Folder]=export_stage1_checkpoint_best(source,pipeline.stage1Folder); saveState();
+  end
   pipeline.stage4Folder=fullfile(folder,'stage4'); saveState();
   [r4,pipeline.stage4Folder]=run_stage4_torque_optimization(pipeline.stage1Folder,...
    defaults.stage4Iterations,'',true,defaults.stage4Controls,false,true,0,'stage1_tradeoff',1e-6,[],pipeline.stage4Folder);
@@ -46,21 +91,31 @@ try
    defaults.stage4Iterations,'',true,defaults.stage4Controls);
  end
  saveState(); assert(r4.valid,'Stage 4 failed final feasibility; see %s',pipeline.stage4Folder);
+ end
+ if reuseThrough<5
  if lastStage==7
   pipeline.stage5Folder=fullfile(folder,'stage5');
   defaults.stage5Options.outputFolder=pipeline.stage5Folder; saveState();
  end
  [r5,pipeline.stage5Folder]=run_stage5_swing_motion(pipeline.stage4Folder,defaults.stage5Options);
  saveState(); assert(r5.simplified.valid,'Stage 5 failed final feasibility; see %s',pipeline.stage5Folder);
+ end
+ if reuseThrough<6
  if lastStage==7
   pipeline.stage6Folder=fullfile(folder,'stage6');
   defaults.stage6Options.outputFolder=pipeline.stage6Folder; saveState();
  end
  [r6,pipeline.stage6Folder]=run_stage6_swing_optimization(pipeline.stage5Folder,defaults.stage6Options);
- saveState(); assert(r6.swingConstraintsSatisfied,'Stage 6 failed final feasibility; see %s',pipeline.stage6Folder);
+ saveState();
+ if ~r6.swingConstraintsSatisfied
+  assert(lastStage==7 && isfield(r6,'trajectory'),...
+   'Stage 6 failed final feasibility; see %s',pipeline.stage6Folder);
+  fprintf('Stage 6 infeasible (%.6g). Starting coupled Stage 7 recovery with provisional torques.\n',r6.maxViolation);
+ end
+ end
  if lastStage==7
   pipeline.stage7Folder=fullfile(folder,'stage7'); saveState();
-  [r7,pipeline.stage7Folder]=run_stage7_joint_optimization(pipeline.stage6Folder,defaults.stage7Iterations,pipeline.stage7Folder);
+  [r7,pipeline.stage7Folder]=run_stage7_joint_optimization(pipeline.stage6Folder,defaults.stage7Iterations,pipeline.stage7Folder,true);
   saveState(); assert(r7.swingConstraintsSatisfied,'Stage 7 failed final feasibility; see %s',pipeline.stage7Folder);
  end
  pipeline.status='completed'; saveState();

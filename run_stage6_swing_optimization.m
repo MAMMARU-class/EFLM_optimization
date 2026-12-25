@@ -2,6 +2,7 @@ function [result,folder]=run_stage6_swing_optimization(stage5Folder,maxIteration
 % Optimize multibody swing from a saved Stage 5 foot trajectory.
 % run_stage6_swing_optimization(stage5Folder,struct('allowLegacySource',true))
 root=fileparts(mfilename('fullpath'));
+addpath(genpath(fullfile(root,'common')),fullfile(root,'stage4_1_multi_body_stance'));
 if nargin<1 || isempty(stage5Folder)
  candidates=dir(fullfile(root,'_logs','stage5_swing','20*'));
  candidates=candidates([candidates.isdir]);
@@ -19,15 +20,17 @@ if nargin<1 || isempty(stage5Folder)
 end
 if nargin<2 || isempty(maxIterations), maxIterations=100; end
 outputFolder='';
+recoveryRounds=10;
 if isstruct(maxIterations)
  options=maxIterations;
  defaults=struct;
  defaults.maxIterations = 100;          % maximum iterations per solver phase
  defaults.warmFile = '';               % saved Stage 6 result.mat; empty uses Stage 5
- defaults.feasibilityFirst = false;    % enable recovery -> cost -> dense validation
+ defaults.feasibilityFirst = true;     % recovery -> cost -> dense validation
+ defaults.recoveryRounds = 10;         % maximum rounds of feasibility recovery and mesh refinement
  defaults.matchFootVelocity = true;    % match endpoint foot velocity
- defaults.matchFootAcceleration = true; % match endpoint foot acceleration
- defaults.matchTorqueRate = true;      % match torque time derivatives
+ defaults.matchFootAcceleration = false; % match endpoint foot acceleration
+ defaults.matchTorqueRate = false;      % match torque time derivatives
  defaults.allowLegacySource = false;   % allow the original spring mass model
  defaults.outputFolder = '';           % optional pipeline output destination
  for name=fieldnames(options)'
@@ -41,16 +44,18 @@ if isstruct(maxIterations)
  allowLegacySource=defaults.allowLegacySource;
  matchTorqueRate=defaults.matchTorqueRate;
  feasibilityFirst=defaults.feasibilityFirst;
+ recoveryRounds=defaults.recoveryRounds;
  outputFolder=defaults.outputFolder;
 else
  if nargin<3, warmFile=''; end
- if nargin<4, matchFootAcceleration=true; end
+ if nargin<4, matchFootAcceleration=false; end
  if nargin<5, allowLegacySource=false; end
- matchTorqueRate=true;
+ matchTorqueRate=false;
  matchFootVelocity=true;
- feasibilityFirst=false;
+ feasibilityFirst=true;
 end
 validateattributes(maxIterations,{'numeric'},{'scalar','integer','nonnegative','finite'});
+validateattributes(recoveryRounds,{'numeric'},{'scalar','integer','positive','finite'});
 seed=load(fullfile(stage5Folder,'result.mat'),'result');
 assert(seed.result.simplified.valid,'Stage 6 requires a geometrically valid Stage 5 swing.');
 assert(seed.result.controlCount==size(seed.result.simplified.controls,1),...
@@ -64,20 +69,21 @@ warm=seed.result;
 if ~isempty(warmFile)
  prior=load(warmFile,'result');
  warm=prior.result;
- assert(~warm.jointOptimization && warm.controlCount==seed.result.controlCount && ...
+ assert(isfield(warm,'footControls') && ~warm.jointOptimization && ...
   isequal(warm.simplified.controls,seed.result.simplified.controls),...
-  'Resume from a Stage 6 result produced from the same Stage 5 spline.');
+  'Resume from a foot-based Stage 6 result produced from the same Stage 5 spline.');
 end
 modelName='merged spring mass';
 if ~merged, modelName='original spring mass'; end
 fprintf('Stage 6 starting | Stage 5: %s | source model: %s | iterations: %d\n',...
  stage5Folder,modelName,maxIterations);
-fprintf('Stage 6 settings | controls %d | velocity match %d | acceleration match %d | torque-rate match %d | feasibility first %d\n',...
- seed.result.controlCount,matchFootVelocity,matchFootAcceleration,matchTorqueRate,feasibilityFirst);
+fprintf('Stage 6 settings | foot controls %d | inverse dynamics | recovery rounds %d\n',...
+ seed.result.controlCount,recoveryRounds);
 [result,folder]=run_stage4_swing_optimization(seed.result.stanceFolder,maxIterations,false,warm,[],...
  matchFootAcceleration,struct('allowLegacySource',allowLegacySource,...
  'matchTorqueRate',matchTorqueRate,'matchFootVelocity',matchFootVelocity,...
- 'feasibilityFirst',feasibilityFirst,'outputFolder',outputFolder));
+ 'feasibilityFirst',feasibilityFirst,'recoveryRounds',recoveryRounds,'outputFolder',outputFolder));
+result.forwardDynamics=false;
 result.stage=6;
 result.stage5Folder=stage5Folder;
 result.stanceSpringDisplacementAtBoundary=source.result.final.spring([1,end],1);

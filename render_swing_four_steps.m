@@ -23,7 +23,8 @@ else
  [swingTime,rows]=unique(swing.time,'stable');
  swingHip=swing.state(rows,1:2);
  swingAngles=swing.state(rows,4:6);
- swingSpring=zeros(numel(rows),1);
+ if isfield(swing,'spring'), swingSpring=swing.spring(rows,1);
+ else, swingSpring=zeros(numel(rows),1); end
 end
 assert(abs(swingTime(1))<1e-10 && abs(swingTime(end)-swingDuration)<1e-8,...
  'Swing trajectory does not match the Stage 4 timing.');
