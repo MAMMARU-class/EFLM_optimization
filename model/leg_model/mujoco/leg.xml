@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <mujoco model="EFLM fixed-base leg">
   <compiler angle="radian" meshdir="visual_meshes" inertiafromgeom="false" />
-  <option timestep=".001" integrator="implicitfast" gravity="0 0 -9.81" />
+  <option timestep=".000125" integrator="implicitfast" gravity="0 0 -9.81" />
   <default>
     <joint axis="0 1 0" damping=".03" />
     <geom type="mesh" contype="0" conaffinity="0" rgba=".16 .16 .18 1" />
@@ -10,6 +10,7 @@
   <asset>
     <texture name="bright_background" type="skybox" builtin="gradient" rgb1=".16 .18 .21" rgb2=".28 .30 .33" width="512" height="3072" />
     <mesh name="body" file="body.stl" />
+    <mesh name="hip_motor" file="hip_motor.stl" />
     <mesh name="thigh_L1" file="thigh_L1.stl" />
     <mesh name="shank_L2" file="shank_L2.stl" />
     <mesh name="toe_L4" file="toe_L4.stl" />
@@ -26,6 +27,7 @@
       <body name="body_cad" euler="0 0 3.14159265359">
         <inertial pos="0.000884 0.001432 0.001023" mass="0.481115" fullinertia="0.000237727209 0.000476066461 0.000322732392 -3.319178e-06 -1.0339249e-05 -4.089022e-06" />
         <geom mesh="body" rgba=".26 .26 .28 1" />
+        <geom mesh="hip_motor" rgba=".26 .26 .28 1" />
       </body>
       <site name="body_origin" pos="0 0 0" />
       <body name="boom" pos="0 0 0">
@@ -132,7 +134,7 @@
     </body>
   </worldbody>
   <equality>
-    <connect site1="spring_D" site2="D" solref=".005 1" />
+    <connect site1="spring_D" site2="D" solref=".00025 1" solimp=".9999 .9999 .001" />
   </equality>
   <actuator>
     <motor name="hip_torque" joint="hip" gear="1" />

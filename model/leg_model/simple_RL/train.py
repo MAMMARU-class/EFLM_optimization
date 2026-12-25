@@ -50,7 +50,7 @@ def smoke_check():
         if info["termination_reason"] == "landed":
             assert info["takeoff_time_s"] is not None
         assert info["termination_reason"] in (
-            "ground_penetration", "no_takeoff", "landed", "time_guard", "motor_overspeed"
+            "ground_penetration", "no_takeoff", "landed", "time_guard", "motor_overspeed", "joint_limit"
         )
         assert np.isfinite(info["mean_running_cost"])
         print(f"action={action} end={info['termination_reason']} "
@@ -153,7 +153,9 @@ def main():
     monitor_fields = ("jump_height_m", "mean_running_cost", "termination_reason",
                       "mean_joint_acceleration_cost", "mean_joint_velocity_cost",
                       "mean_tilt_cost", "max_toe_penetration_m", "takeoff_time_s",
-                      "max_motor_speed_rpm", "mean_joint_limit_cost", "early_takeoff_cost")
+                      "max_motor_speed_rpm", "mean_joint_limit_cost", "early_takeoff_cost",
+                      "landing_toe_error_m", "landing_leg_length_m", "takeoff_velocity_m_s",
+                      "takeoff_velocity_bonus", "joint_limit_violation", "joint_limit_excess_deg")
     env = make_vec_env(gym_environment, n_envs=count, seed=seed,
                        monitor_dir=str(output / "train"),
                        monitor_kwargs={"info_keywords": monitor_fields})
