@@ -1,0 +1,56 @@
+{
+  "reflection_matrix": [
+    [
+      1,
+      0,
+      0
+    ],
+    [
+      0,
+      -1,
+      0
+    ],
+    [
+      0,
+      0,
+      1
+    ]
+  ],
+  "plane": "CAD local Y=0 (XZ plane)",
+  "spring_upper": {
+    "mass_properties_file": "spring_link_L3_mirrored_mass_properties.json",
+    "mesh_offset_m": [
+      0,
+      0.0155,
+      0
+    ],
+    "com_in_upper_body_m": [
+      0.067478,
+      8.7e-05,
+      -0.001005
+    ],
+    "mass_kg": 0.084,
+    "inertia_at_com_kg_m2": [
+      [
+        8.216892e-06,
+        7.2833e-08,
+        -4.38025e-06
+      ],
+      [
+        7.2833e-08,
+        0.000117534197,
+        -9.231e-09
+      ],
+      [
+        -4.38025e-06,
+        -9.231e-09,
+        0.000121888451
+      ]
+    ]
+  },
+  "spring_lower": {
+    "physical_mass_kg": 0,
+    "note": "All spring mass assigned to upper. Any numerical regularization must be documented separately."
+  },
+  "assembly_note": "Mirror all attachment offsets, not only STL. Opposite joint axial vectors transform as det(S)*S*a. Existing Y hinge axis remains +Y. Global hip spacing not inferred from the perspective image."
+}

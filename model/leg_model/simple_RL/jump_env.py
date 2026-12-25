@@ -21,6 +21,7 @@ def parameters():
     for key in ("jointLower", "jointUpper"):
         match = re.search(rf"(?m)^\s*%\s*p\.{key}\s*=\s*deg2rad\(\[([^\]]+)\]", source)
         values[key] = np.deg2rad(np.fromstring(match[1], sep=" "))
+    values["jointLower"][0], values["jointUpper"][0] = np.deg2rad([10, 110])
     return values
 
 
@@ -48,7 +49,7 @@ def spring_force(ds, p):
 
 
 class RailJump:
-    substeps = 20
+    control_period = 0.01
     horizon = 500
     takeoff_clearance = 0.001
     takeoff_duration = 0.005
@@ -66,7 +67,10 @@ class RailJump:
         self.p = parameters()
         root = ET.parse(BASE_XML).getroot()
         root.find("compiler").set("meshdir", (BASE_XML.parent / "visual_meshes").as_posix())
-        root.find("option").set("timestep", "0.0005")
+        dt = float(root.find("option").get("timestep"))
+        self.substeps = round(self.control_period / dt)
+        if not np.isclose(self.substeps * dt, self.control_period):
+            raise ValueError("Physics timestep must divide the control period")
         world = root.find("worldbody")
         body = world.find("body[@name='body']")
         inertial = body.find("body[@name='body_cad']/inertial")
@@ -81,8 +85,6 @@ class RailJump:
         inertial.set("fullinertia", " ".join(map(str, tensor)))
         body.insert(0, inertial)
         body.insert(1, ET.Element("joint", name="rail", type="slide", axis="0 0 1", damping="0"))
-        body.insert(2, ET.Element("joint", name="body_pitch", type="hinge",
-                                  axis="0 -1 0", pos="0 0 0", damping="0"))
         ET.SubElement(world, "geom", name="floor", type="plane", size="1 1 .05",
                       contype="1", conaffinity="2", rgba=".38 .40 .43 1",
                       solref=".003 1", solimp=".95 .99 .001",
@@ -128,8 +130,7 @@ class RailJump:
         self.acceleration_dofs = [*self.motor_dofs, int(self.model.joint("ankle").dofadr[0])]
         self.slide = int(self.model.joint("spring_extension").dofadr[0])
         self.rail = int(self.model.joint("rail").dofadr[0])
-        self.pitch = int(self.model.joint("body_pitch").dofadr[0])
-        self.observed_dofs = [self.rail, self.pitch, *self.motor_dofs,
+        self.observed_dofs = [self.rail, *self.motor_dofs,
                               int(self.model.joint("ankle").dofadr[0]), self.slide]
         self.floor = self.model.geom("floor").id
         self.pad = self.model.geom("contact_Y").id
@@ -211,6 +212,7 @@ class RailJump:
         self.data.qpos[self.rail] = -lowest - 0.00005
         mj.mj_forward(self.model, self.data)
         self.start_height = float(self.data.qpos[self.rail])
+        self.initial_toe_xy = self.data.site("Y").xpos[:2].copy()
         self.steps = 0
         self.best_height = 0.0
         self.cost_integral = 0.0
@@ -221,6 +223,7 @@ class RailJump:
         self.airborne = False
         self.clearance_time = 0.0
         self.takeoff_time = None
+        self.takeoff_velocity = None
         self.max_toe_penetration = max(0.0, -self.toe_clearance())
         self.peak_motor_speed = 0.0
         self.done = False
@@ -236,6 +239,8 @@ class RailJump:
         speed_limit = self.p["rpmLimit"] * np.pi / 30
         terminated = False
         reason = None
+        joint_limit_violation = None
+        joint_limit_excess_deg = None
         dt = self.model.opt.timestep
         center = (self.p["jointLower"] + self.p["jointUpper"]) / 2
         half = (self.p["jointUpper"] - self.p["jointLower"]) / 2
@@ -253,7 +258,14 @@ class RailJump:
             clearance = self.toe_clearance()
             self.max_toe_penetration = max(self.max_toe_penetration, -clearance)
             was_airborne = self.airborne
-            if motor_speed > speed_limit:
+            angles = self.data.qpos[self.motor_dofs] + self.angle_offset
+            range_excess = np.maximum(self.p["jointLower"] - angles, angles - self.p["jointUpper"])
+            worst_joint = int(np.argmax(range_excess))
+            if range_excess[worst_joint] > np.deg2rad(0.5):
+                reason = "joint_limit"
+                joint_limit_violation = ("hip", "knee")[worst_joint]
+                joint_limit_excess_deg = float(np.rad2deg(range_excess[worst_joint]))
+            elif motor_speed > speed_limit:
                 reason = "motor_overspeed"
             elif clearance < -self.toe_penetration_limit:
                 reason = "ground_penetration"
@@ -272,9 +284,9 @@ class RailJump:
                     if self.clearance_time >= self.takeoff_duration - 1e-10 and self.data.qvel[self.rail] > 0:
                         self.airborne = True
                         self.takeoff_time = self.data.time
+                        self.takeoff_velocity = float(self.data.qvel[self.rail])
                 else:
                     self.clearance_time = 0.0
-            angles = self.data.qpos[self.motor_dofs] + self.angle_offset
             normalized_angle = np.abs((angles - center) / half)
             limit_excess = np.clip((normalized_angle - 0.95) / 0.05, 0, 1)
             outside_range = np.clip((normalized_angle - 1) / 0.05, 0, 1)
@@ -319,9 +331,19 @@ class RailJump:
                 0.0, 1.0 - self.takeoff_time / self.early_takeoff_threshold
             )
         reward = 0.0
+        landing_toe_error = None
+        landing_leg_length = None
+        takeoff_velocity_bonus = 0.0
+        if reason == "landed":
+            takeoff_velocity_bonus = min(1.25, 0.5 * self.takeoff_velocity)
+            toe_position = self.data.site("Y").xpos
+            body_position = self.data.site("body_origin").xpos
+            landing_toe_error = float(np.linalg.norm(toe_position[:2] - self.initial_toe_xy))
+            landing_leg_length = float(np.linalg.norm((toe_position - body_position)[[0, 2]]))
         if self.done:
             failure_cost = 0.0 if reason == "landed" else 2.0
-            reward = self.height_reward_weight * self.best_height - mean_cost - failure_cost - early_takeoff_cost
+            height_reward = 0.0 if reason == "joint_limit" else self.height_reward_weight * self.best_height
+            reward = height_reward - mean_cost - failure_cost - early_takeoff_cost + takeoff_velocity_bonus
         info = {"jump_height_m": self.best_height, "tn_violation": 0.0,
                 "applied_torque_nm": applied,
                 "max_motor_speed_rpm": self.peak_motor_speed * 30 / np.pi,
@@ -333,7 +355,13 @@ class RailJump:
                 "mean_joint_limit_cost": self.joint_limit_cost_integral / max(self.data.time, dt),
                 "max_toe_penetration_m": self.max_toe_penetration,
                 "takeoff_time_s": self.takeoff_time,
+                "takeoff_velocity_m_s": self.takeoff_velocity,
+                "takeoff_velocity_bonus": takeoff_velocity_bonus,
+                "joint_limit_violation": joint_limit_violation,
+                "joint_limit_excess_deg": joint_limit_excess_deg,
                 "early_takeoff_cost": early_takeoff_cost,
+                "landing_toe_error_m": landing_toe_error,
+                "landing_leg_length_m": landing_leg_length,
                 "termination_reason": reason or ("time_guard" if truncated else None)}
         return self.observation(), float(reward), terminated, truncated, info
 

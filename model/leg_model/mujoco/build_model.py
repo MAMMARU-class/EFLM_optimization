@@ -23,7 +23,7 @@ def inertia(body, name, offset_m=(0, 0, 0)):
         fullinertia=s([i[k]*1e-9 for k in ('xx','yy','zz','yx','zx','zy')]))
 root=ET.Element('mujoco',model='EFLM fixed-base leg')
 add(root,'compiler',angle='radian',meshdir='visual_meshes',inertiafromgeom='false')
-add(root,'option',timestep='.001',integrator='implicitfast',gravity='0 0 -9.81')
+add(root,'option',timestep='.000125',integrator='implicitfast',gravity='0 0 -9.81')
 default=add(root,'default')
 add(default,'joint',axis='0 1 0',damping='.03')
 add(default,'geom',type='mesh',contype='0',conaffinity='0',rgba='.16 .16 .18 1')
@@ -33,13 +33,14 @@ add(assets,'texture',name='bright_background',type='skybox',builtin='gradient',
     rgb1='.16 .18 .21',rgb2='.28 .30 .33',width='512',height='3072')
 visual=add(root,'visual')
 add(visual,'headlight',ambient='.30 .30 .30',diffuse='.40 .40 .40',specular='.12 .12 .12')
-for name in ('body','thigh_L1','shank_L2','toe_L4','spring_link_upper','spring_link_lower'):
+for name in ('body','hip_motor','thigh_L1','shank_L2','toe_L4','spring_link_upper','spring_link_lower'):
     add(assets,'mesh',name=name,file=name+'.stl')
 world=add(root,'worldbody');add(world,'light',pos='0 -1 1',dir='0 1 -1',diffuse='.4 .4 .4',specular='.15 .15 .15')
 body=add(world,'body',name='body',pos='0 0 0')
 # Rotate CAD geometry and its mass properties together, keeping the model frame fixed.
 body_cad=add(body,'body',name='body_cad',euler=s(np.radians(cfg['body_cad_rotation_deg'])))
 inertia(body_cad,'body')
+add(body_cad,'geom',mesh='hip_motor',rgba='.26 .26 .28 1')
 add(body_cad,'geom',mesh='body',rgba='.26 .26 .28 1');add(body,'site',name='body_origin',pos='0 0 0')
 boom_config = cfg['boom']
 boom = add(body, 'body', name='boom', pos='0 0 0')
@@ -93,7 +94,7 @@ lower=add(upper,'body',name='spring_lower',pos=s([length,0,0]),euler=s([0,math.p
 add(lower,'joint',name='spring_extension',type='slide',axis='-1 0 0',damping='1',armature='0.001')
 add(lower,'inertial',pos='0 0 0',mass='1e-6',diaginertia='1e-10 1e-10 1e-10')
 add(lower,'geom',mesh='spring_link_lower',rgba='.8 .8 .85 1');add(lower,'site',name='spring_D')
-eq=add(root,'equality');add(eq,'connect',site1='spring_D',site2='D',solref='.005 1')
+eq=add(root,'equality');add(eq,'connect',site1='spring_D',site2='D',solref='.00025 1',solimp='.9999 .9999 .001')
 act=add(root,'actuator')
 for joint in ('hip','knee','ankle'):
     add(act,'motor',name=joint+'_torque',joint=joint,gear='1')

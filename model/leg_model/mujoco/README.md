@@ -1,3 +1,11 @@
+## 3D biped
+
+Run `python build_biped.py` to regenerate `biped.xml` from the single-leg template `leg.xml`. Run `python view_model.py` to view the biped. The rail RL task still uses leg.xml.
+
+Reference: ../figs/body_hip_motor_thigh_connection.png. Body CAD origin is world zero. CAD +X is left (world +Y), +Y is up (world +Z), +Z is forward (world +X). Motor origins are at ?12 mm on CAD X. The additional 40.2 mm gives hip origins at ?52.2 mm. Left uses mirrored leg meshes. Right motor is rotated 180 degrees about CAD Y. The two motors are fixed to the trunk. Mass properties come from body_biped and hip_motor JSON plus the leg template. The body is fixed for inspection, without the test boom or floor. Both legs use the template pose, passive sliders and pin constraints. The RL force law is external to this XML.
+
+## Single-leg template
+
 # MuJoCo 脚モデル
 
 `boom` は body 原点に固定した均質な薄い円盤です。半径 0.090 m、質量 0.400 kg、重心は body 原点、円盤面は XZ 平面、中心軸は Y です。MATLAB Multibody 用の重心まわりの主慣性は、body の XYZ 順で `[0.000810, 0.001620, 0.000810] kg·m²`、慣性乗積はすべてゼロです。円柱表示の厚み 5 mm は描画用です。円盤は接触判定から除外しています。寸法と質量は `parameters.json` の `boom` にあります。
