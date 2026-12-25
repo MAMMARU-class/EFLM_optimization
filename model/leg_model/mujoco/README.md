@@ -26,7 +26,6 @@ MuJoCo は各 JSON から質量、重心 XYZ、重心まわりの慣性テンソ
 
 L1 の O→B を 150→130 mm、O→A を 120→107 mm に変更したときに移動したのは thigh 内の接続点 B と A です。STL の股関節軸は XZ 投影上でローカル原点 O と一致し、thigh の重心に寸法差を加える必要はありません。body から O への Y=-37.70 mm の移動は thigh 全体に適用されます。body の CAD メッシュと慣性は同じ固定フレームで回転します。
 
-spring_link の質量 84 g と慣性を upper に集約します。一体の CAD レポートと upper STL が同じ座標系を使うと仮定し、シリンダ軸を合わせるための Y=-15.50 mm をメッシュと重心に適用しました。補正後の重心は A 基準で (67.478, -0.087, -1.005) mm です。並進補正なので重心まわりの慣性テンソルはそのまま使います。CAD アセンブリの座標変換は未提供のため、STL とレポートの原点・軸の完全な一致は未確認です。
 
 ## 推定値と未設定項目
 
@@ -36,8 +35,9 @@ body は取り付け面を thigh 側へ向けるため、CAD 部品を Z 軸ま�
 
 黄色パッドの最新寸法は外径25 mm・内径16 mm・厚み15 mmです。64個の凸セクターで中空円筒を構成し、接触形状にも穴を反映しています。
 
-spring_lower には実部品の質量を割り振りません。MuJoCo は関節を持つボディのゼロ質量・ゼロ慣性を拒否するため、数値上のみ質量 1 mg と対角慣性 1e-10 kg·m² を設定しています。直動関節の数値安定化に armature 0.001 kg を設定しています。この値はリンク質量や重力には加わりませんが、伸縮方向の加速度に影響します。ばね力・予圧・ストローク限界は未設定です。
 
 MuJoCo 4.0.1 でコンパイルした質量・重心・慣性を JSON と照合しました。2000 ステップ（2 秒）の無入力実行で警告はゼロ、D の接続点誤差は最大約 0.085 mm でした。初期姿勢は `preview.png` に保存しています。
 
 XML の仕様: https://mujoco.readthedocs.io/en/latest/XMLreference.html
+
+Spring L3 upper 65.788 g at A with CAD Y offset -15.5 mm (+15.5 mm mirrored). Lower 18.211 g at D with local X toward A. Both use independent COM inertias. Slider armature is zero.

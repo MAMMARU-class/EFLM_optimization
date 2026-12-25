@@ -85,14 +85,14 @@ D=L['thigh']*vec(a)+L['shank']*vec(b)+L['toe_spring_x']*vec(c)
 delta=D-A; length=np.linalg.norm(delta); angle=math.atan2(-delta[2],delta[0])
 upper=add(thigh,'body',name='spring_upper',pos=s([L['thigh_spring_x'],0,0]),euler=s([0,angle-a,0]))
 add(upper,'joint',name='spring_pivot')
-# Assign the assembly mass properties to the upper part.
+# L3 contains the cylinder only.
 inertia(upper,'spring_link_L3',cfg['spring_upper_mesh_offset_m'])
 # CAD cylinder axis is at Y=15.50 mm; align it with the slider axis.
 add(upper,'geom',mesh='spring_link_upper',pos=s(cfg['spring_upper_mesh_offset_m']),rgba='.75 .75 .78 1')
 lower=add(upper,'body',name='spring_lower',pos=s([length,0,0]),euler=s([0,math.pi,0]))
-# MuJoCo requires positive inertial values on a body with a joint.
-add(lower,'joint',name='spring_extension',type='slide',axis='-1 0 0',damping='1',armature='0.001')
-add(lower,'inertial',pos='0 0 0',mass='1e-6',diaginertia='1e-10 1e-10 1e-10')
+# Rod CAD origin is D, with local X pointing toward A.
+add(lower,'joint',name='spring_extension',type='slide',axis='-1 0 0',damping='1')
+inertia(lower,'spring_link_lower')
 add(lower,'geom',mesh='spring_link_lower',rgba='.8 .8 .85 1');add(lower,'site',name='spring_D')
 eq=add(root,'equality');add(eq,'connect',site1='spring_D',site2='D',solref='.00025 1',solimp='.9999 .9999 .001')
 act=add(root,'actuator')
