@@ -4,6 +4,7 @@ import csv
 from pathlib import Path
 import time
 
+import numpy as np
 import torch
 from stable_baselines3 import PPO
 
@@ -22,11 +23,10 @@ def latest_checkpoint():
             p for p in run.glob("ppo_*.zip")
             if p.stem.removeprefix("ppo_").isdigit()
         ]
-        if checkpoints:
-            return max(checkpoints, key=lambda p: int(p.stem.removeprefix("ppo_")))
         final = run / "final.zip"
-        if final.is_file():
-            return final
+        candidates = checkpoints + ([final] if final.is_file() else [])
+        if candidates:
+            return max(candidates, key=lambda p: p.stat().st_mtime_ns)
     raise FileNotFoundError(f"No saved PPO checkpoint found under {runs}")
 
 
@@ -50,6 +50,8 @@ def replay(env, agent, target, episodes=None, viewer=None):
         observation, _ = env.reset(seed=42, options={"target": target})
         env.cap = target
         episode += 1
+        if not hasattr(agent.observation_space, "spaces"):
+            observation = np.r_[observation["actor"][0], observation["critic_extra"], observation["actor"][1:]]
         total_reward = 0.0
         if viewer is not None:
             viewer.sync()
@@ -58,6 +60,8 @@ def replay(env, agent, target, episodes=None, viewer=None):
             previous_time = env.data.time
             action, _ = agent.predict(observation, deterministic=True)
             observation, reward, terminated, truncated, info = env.step(action)
+            if not hasattr(agent.observation_space, "spaces"):
+                observation = np.r_[observation["actor"][0], observation["critic_extra"], observation["actor"][1:]]
             total_reward += reward
             if viewer is not None:
                 viewer.cam.lookat[:] = env.data.body("body").xpos

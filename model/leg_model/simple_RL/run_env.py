@@ -65,7 +65,9 @@ class RunEnv(gym.Env):
         self.radius, self.beta = abs(end), np.angle(end)
         assert np.all(np.diff(self.radius)>0)
         self.action_space = gym.spaces.Box(-1.,1.,(4,),np.float32)
-        self.observation_space = gym.spaces.Box(-np.inf,np.inf,(26,),np.float32)
+        self.observation_space = gym.spaces.Dict(dict(
+            actor=gym.spaces.Box(-np.inf,np.inf,(24,),np.float32),
+            critic_extra=gym.spaces.Box(-np.inf,np.inf,(2,),np.float32)))
         self.cap = .5
 
     def reset(self, *, seed=None, options=None):
@@ -79,9 +81,16 @@ class RunEnv(gym.Env):
         mj.mj_forward(self.model,d)
         d.qpos[1] += .01245-d.site("left_Y").xpos[2]
         mj.mj_forward(self.model,d)
+        self.start_x = float(d.body("body").xpos[0])
         self.history = deque([0.], maxlen=26)
-        self.target = float((options or {}).get('target', self.cap if self.np_random.random()<.2
-                            else self.np_random.uniform(0.0,self.cap)))
+        self.reward_totals = {}
+        self.legacy_return = 0.0
+        if options and 'target' in options:
+            self.target = float(options['target'])
+        elif self.np_random.random() < .5:
+            self.target = self.cap
+        else:
+            self.target = self.np_random.uniform(0.0, self.cap)
         self.acceleration_steps = math.ceil(2 * self.target / .01)
         self.episode_steps = max(1, math.ceil(6 * self.target / .01))
         self.theta = np.array([0.,np.pi])
@@ -108,10 +117,11 @@ class RunEnv(gym.Env):
 
     def obs(self):
         d = self.data
-        return np.r_[self.target,d.qvel[:3],d.qpos[2],d.body('body').xpos[2],
+        actor = np.r_[self.target,d.qvel[2],d.qpos[2],d.body('body').xpos[2],
                      d.qpos[self.ids],d.qvel[self.ids]/20,self.touch,
                      self.r,np.sin(self.theta),np.cos(self.theta),self.dr/75,
                      self.freq/4.5].astype(np.float32)
+        return dict(actor=actor, critic_extra=d.qvel[:2].astype(np.float32))
 
     def step(self, action):
         u = np.clip(action,-1,1)
@@ -119,6 +129,7 @@ class RunEnv(gym.Env):
         self.freq = 2.25*(1+u[2:])
         d, m = self.data, self.model
         reason = ''
+        start_time = d.time
         for _ in range(10):
             self.dr += .001*150*(37.5*(mu-self.r)-self.dr)
             self.r += .001*self.dr
@@ -162,21 +173,58 @@ class RunEnv(gym.Env):
         evaluating_speed = self.steps > self.acceleration_steps
         error = abs(velocity-self.target)
         foot = int(self.touch[0]-self.touch[1])
+        elapsed = d.time - start_time
+        duration = self.episode_steps * .01
+        speed_scale = max(self.target, .2)
+        components = {
+            'tracking': 6 * np.exp(-(error/.35)**2) if evaluating_speed else 0.,
+            'progress': 2 * np.clip(max(float(d.qvel[0]), 0.)/speed_scale, 0, 1.5)**2,
+            'upright': .45 * np.cos(d.qpos[2]),
+            'support': .15 * abs(foot),
+            'angular_velocity': -.02 * d.qvel[2]**2,
+            'torque': -.00025 * np.sum(d.ctrl**2),
+        }
+        components = {key: value * elapsed / duration for key, value in components.items()}
+        if reason or self.steps >= self.episode_steps:
+            distance = float(d.body('body').xpos[0]) - self.start_x
+            desired_distance = duration * self.target
+            components['distance'] = 1.0 * np.exp(
+                -((distance-desired_distance)/max(.5*desired_distance, .05))**2)
+        # Accumulate the old, unnormalized reward on the same trajectory.
+        legacy_tracking = 2 * np.exp(-(error/.35)**2) if evaluating_speed else 0.
+        self.legacy_return += (legacy_tracking + .45*np.cos(d.qpos[2])
+                               + .15*abs(foot) - .04*d.qvel[2]**2
+                               - .0005*np.sum(d.ctrl**2))
+        reward = sum(components.values())
+        if reason == 'fall':
+            # Match penalty / absolute pre-fall return, including terminal distance.
+            current_return = sum(self.reward_totals.values()) + reward
+            if abs(self.legacy_return) > 1e-8:
+                components['fall'] = -12.0 * abs(current_return / self.legacy_return)
+            else:
+                components['fall'] = -12.0 / self.episode_steps
+            reward += components['fall']
+        for key, value in components.items():
+            self.reward_totals[key] = self.reward_totals.get(key, 0.) + value
+        self.update_curriculum(velocity, foot, reason)
+        info = dict(target=self.target, speed=velocity, cap=self.cap,
+                    reason=reason, streak=self.streak, switches=self.switches,
+                    reward_components=components, reward_totals=self.reward_totals.copy())
+        return self.obs(), float(reward), bool(reason), self.steps>=self.episode_steps and not reason, info
+
+    def update_curriculum(self, velocity, foot, reason):
+        if reason or self.promoted or self.target != self.cap:
+            return
+        if self.steps <= self.acceleration_steps:
+            return
+        if velocity < .8 * self.target:
+            self.streak = self.switches = self.last = 0
+            return
+        self.streak += 1
         if foot:
             self.switches += int(self.last == -foot)
             self.last = foot
-        speed_reward = 2*np.exp(-(error/.35)**2) if evaluating_speed else 0.0
-        reward = (speed_reward+.45*np.cos(d.qpos[2])
-                  +.15*abs(foot)-.04*d.qvel[2]**2-.0005*np.sum(d.ctrl**2))
-        if reason:
-            reward -= 12
-        if not reason and (not evaluating_speed or error <= max(.2,.2*self.target)):
-            self.streak += 1
-        else:
-            self.streak = self.switches = self.last = 0
-        if self.streak>=300 and self.switches>=3 and self.target==self.cap and not self.promoted:
+        required = self.episode_steps - self.acceleration_steps
+        if self.steps == self.episode_steps and required > 0 and self.streak == required:
             self.cap += .5
             self.promoted = True
-        info = dict(target=self.target, speed=velocity, cap=self.cap,
-                    reason=reason, streak=self.streak, switches=self.switches)
-        return self.obs(), float(reward), bool(reason), self.steps>=self.episode_steps and not reason, info
