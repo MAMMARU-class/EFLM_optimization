@@ -186,6 +186,10 @@ x0=max(lower,min(upper,x0));
 T=b.T; Ts=b.Ts; Tf=b.Tf;
 forceScale=p.m*p.g; tolerance=1e-5;
 referenceBody=seed.final.body;
+hipReference=griddedInterpolant(referenceBody.t/referenceBody.Ts,seed.final.tau(:,1),'linear','nearest');
+hipWeight=100*double(p.springEnabled);
+hipBasis=spline_basis(linspace(0,1,81)',knots,3);
+hipTarget=hipReference(linspace(0,1,81)')/p.tauMax;
 recoverySpeedReference=referenceBody.speed;
 assert(isfinite(recoverySpeedReference) && recoverySpeedReference>0,...
  'Recovery requires a positive Stage 1 reference speed.');
@@ -285,6 +289,10 @@ if maxIterations>0 && dense.completed && dense.maxViolation<=tolerance
  performanceLower=lower; performanceUpper=upper;
  if referenceWeight>0 || strcmp(objectiveMode,'stage1_tradeoff')
   radius=.025;
+  if hipWeight>0
+   radius=.025*ones(size(x));
+   radius(1:count)=.15;
+  end
   performanceLower=max(lower,x-radius);
   performanceUpper=min(upper,x+radius);
  end
@@ -373,6 +381,9 @@ render_stage4_torque_outputs(folder);
  function residual=restorationResidual(y)
   check=evaluate(y);
   residual=[max(0,check.nodeConstraints);4*check.ceq];
+  if hipWeight>0
+   residual=[residual;0.25*(hipBasis*reshape(y(1:count),[],1)-hipTarget)];
+  end
  end
  function value=recoveryCost(y)
   % Scale slack by the acceptance tolerance and reward normalized speed.
@@ -383,6 +394,9 @@ render_stage4_torque_outputs(folder);
    speedReward=recoverySpeedWeight*r.speed/recoverySpeedReference;
   end
   value=recoveryViolationWeight*y(end)/tolerance-speedReward;
+  if hipWeight>0
+   value=value+0.1/tolerance*mean((hipBasis*reshape(y(1:count),[],1)-hipTarget).^2);
+  end
  end
  function value=cost(y)
   r=evaluate(y); value=r.objective;
@@ -506,12 +520,14 @@ render_stage4_torque_outputs(folder);
   if strcmp(objectiveMode,'match_stage1_speed')
    gaitCost=((speed-cfg.targetSpeed)/cfg.targetSpeed)^2;
   end
+  hipError=trapz(phaseTime,((tau(:,1)-hipReference(phaseTime))/p.tauMax).^2);
   r=struct('completed',t(end)==stanceTime,'time',t,'state',state,'force',force,'tau',tau,...
    'spring',spring,'com',com,'toe',toe,'impulse',impulse,'verticalMoment',verticalMoment,...
    'stanceTime',stanceTime,'flightTime',flightTime,'period',period,'vx0',vx0,'vz0',vz0,'gait',gait,...
    'heightResidual',heightResidual,'speed',speed,'cot',cot,'c',c,'ceq',e,...
    'nodeConstraints',nodes,'gaitCost',gaitCost,'referenceCost',referenceCost,'forceCost',forceCost,...
-   'objective',gaitCost+referenceWeight*referenceCost,'maxViolation',max([0;c;abs(e)]));
+   'hipRmsError',sqrt(hipError)*p.tauMax,'hipWeight',hipWeight,...
+   'objective',gaitCost+referenceWeight*referenceCost+hipWeight*hipError,'maxViolation',max([0;c;abs(e)]));
   if springStart
    r.springStartScale=springScale;
    r.initialSpringAcceleration=startAcc;

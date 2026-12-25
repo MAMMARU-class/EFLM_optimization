@@ -1,7 +1,7 @@
 body_id,geometry_parameter,link_origin,local_x_direction,reference_configuration,mass_kg,com_x_m,com_z_m,inertia_yy_at_com_kg_m2
-body,,hip joint O,forward along body axis,body at zero pitch,0.481115,0.000884,0.001023,0.000476066461
-thigh,L1,hip joint O,O to knee joint B,rigid link,0.753942,0.024578,0.003297,0.001810199988
-shank,L2,knee joint B,B to distal joint C,rigid link,0.129376,0.031476,0.001273,0.000283924882
-toe,L4,distal joint C,C to ground contact Y,rigid link including spring attachment D,0.036148,0.024164,-0.002675,0.000043520774
-spring_upper,L3,A,A to D,upper only,0.065788,0.059368,-0.001283,0.000082694472
-spring_lower,L3,D,D to A,moving rod,0.018211,0.037220,0,0.000014854530
+body,,hip joint O,forward along body axis,body at zero pitch,0.630039,0.000884,0.001023,0.000476066
+thigh,L1,hip joint O,O to knee joint B,rigid link,0.753942,0.024578,0.003297,0.0018102
+shank,L2,knee joint B,B to distal joint C,rigid link,0.129376,0.031476,0.001273,0.000283925
+toe,L4,distal joint C,C to ground contact Y,rigid link including spring attachment D,0.036148,0.024164,-0.002675,4.35208E-05
+spring_upper,L3,A,A to D,upper only,0.065788,0.059368,-0.001283,8.26945E-05
+spring_lower,L3,D,D to A,moving rod,0.018211,0.03722,0,1.48545E-05
