@@ -29,7 +29,11 @@ def generate():
                 a.tofile(f)
             print(dst.name, len(a), "triangles")
     info = ROOT.parent / "info"
-    for name in ("thigh_L1", "toe_L4", "shank_L2", "spring_link_L3"):
+    generate_info()
+
+def generate_info():
+    info = ROOT.parent / "info"
+    for name in ("thigh_L1", "toe_L4", "shank_L2", "spring_link_L3", "spring_link_lower"):
         src = info / (name + "_mass_properties.json")
         d = json.loads(src.read_text(encoding="utf-8"))
         d["source_mass_properties"] = src.name
@@ -46,16 +50,20 @@ def generate():
     split = {
         "reflection_matrix": [[1,0,0],[0,-1,0],[0,0,1]],
         "plane": "CAD local Y=0 (XZ plane)",
-        "spring_upper": {
-            "mass_properties_file": "spring_link_L3_mirrored_mass_properties.json",
-            "mesh_offset_m": [0,0.0155,0],
-            "com_in_upper_body_m": [0.067478,0.000087,-0.001005],
-            "mass_kg": 0.084,
-            "inertia_at_com_kg_m2": [[8.216892e-6,7.2833e-8,-4.38025e-6],[7.2833e-8,1.17534197e-4,-9.231e-9],[-4.38025e-6,-9.231e-9,1.21888451e-4]]
-        },
-        "spring_lower": {"physical_mass_kg": 0, "note": "All spring mass assigned to upper. Any numerical regularization must be documented separately."},
         "assembly_note": "Mirror all attachment offsets, not only STL. Opposite joint axial vectors transform as det(S)*S*a. Existing Y hinge axis remains +Y. Global hip spacing not inferred from the perspective image."
     }
+    for part, name, offset in [("upper","spring_link_L3",0.0155),("lower","spring_link_lower",0)]:
+        filename = name + "_mirrored_mass_properties.json"
+        data = json.loads((info / filename).read_text())
+        com = [data["center_of_mass_mm"][k]*.001 for k in "xyz"]
+        com[1] += offset
+        i = data["inertia_at_com_g_mm2"]
+        split["spring_"+part] = {
+            "mass_properties_file": filename, "mesh_offset_m": [0,offset,0],
+            "com_in_"+part+"_body_m": com, "mass_kg": data["mass_g"]*.001,
+            "inertia_at_com_kg_m2": [[i[k]*1e-9 for k in row] for row in
+                (("xx","yx","zx"),("yx","yy","zy"),("zx","zy","zz"))]
+        }
     (info / "mirrored_leg_assembly.json").write_text(json.dumps(split,indent=2)+"\n",encoding="utf-8")
 
 if __name__ == "__main__":

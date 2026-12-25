@@ -1,0 +1,47 @@
+{
+  "body_id": "spring_lower_mirrored",
+  "cad_name": "asm_gas_link_metal_derived_mirror_Y",
+  "coordinate_frame_note": "Derived mirror about CAD local Y=0. X,Z unchanged; Y negated. Assembly placement is separate.",
+  "material": {},
+  "density_g_per_cm3": 5.594,
+  "mass_g": 18.211,
+  "surface_area_mm2": 4154.332,
+  "volume_mm3": 3255.209,
+  "center_of_mass_mm": {
+    "x": 37.22,
+    "y": 0,
+    "z": 0
+  },
+  "inertia_at_com_g_mm2": {
+    "xx": 333.596,
+    "yx": 0,
+    "yy": 14854.53,
+    "zx": 0,
+    "zy": 0,
+    "zz": 14832.904
+  },
+  "inertia_at_global_origin_g_mm2": {
+    "xx": 333.596,
+    "yx": 0,
+    "yy": 40082.362,
+    "zx": 0,
+    "zy": 0,
+    "zz": 40060.737
+  },
+  "principal_moments_at_com_g_mm2": {
+    "i1": 333.596,
+    "i2": 14854.53,
+    "i3": 14832.904
+  },
+  "reported_relative_error_percent": {
+    "mass": 0.027805,
+    "volume": 0.027805,
+    "center_of_mass": 0.027805,
+    "inertia": 0.027805,
+    "principal_moments": 0.027805,
+    "rotation": 0.027805,
+    "surface_area": 0.021923
+  },
+  "source_mass_properties": "spring_link_lower_mass_properties.json",
+  "principal_axes_note": "Original Euler angles omitted because CAD Euler convention is unspecified. Principal moments unchanged; tensor is authoritative."
+}

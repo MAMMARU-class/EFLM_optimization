@@ -124,11 +124,11 @@
           </body>
           <body name="left_spring_upper" pos="0.107 -0 0" euler="0 1.26949621134 0">
             <joint name="left_spring_pivot" />
-            <inertial pos="0.067478 8.7e-05 -0.001005" mass="0.084" fullinertia="8.216892e-06 0.000117534197 0.000121888451 7.2833e-08 -4.38025e-06 -9.231e-09" />
+            <inertial pos="0.059368 0.000111 -0.001283" mass="0.065788" fullinertia="7.859455e-06 8.2694472e-05 8.7093364e-05 1.3346e-08 -3.695355e-06 -1.1272e-08" />
             <geom mesh="spring_link_upper_mirrored" pos="0 0.0155 0" rgba=".75 .75 .78 1" />
             <body name="left_spring_lower" pos="0.137762986753 -0 0" euler="0 3.14159265359 0">
-              <joint name="left_spring_extension" type="slide" axis="-1 0 0" damping="1" armature="0.001" />
-              <inertial pos="0 -0 0" mass="1e-6" diaginertia="1e-10 1e-10 1e-10" />
+              <joint name="left_spring_extension" type="slide" axis="-1 0 0" damping="1" />
+              <inertial pos="0.03722 -0 0" mass="0.018210999999999998" fullinertia="3.33596e-07 1.485453e-05 1.4832904e-05 -0 0 -0" />
               <geom mesh="spring_link_lower_mirrored" rgba=".8 .8 .85 1" />
               <site name="left_spring_D" />
             </body>
@@ -227,11 +227,11 @@
           </body>
           <body name="right_spring_upper" pos="0.107 0 0" euler="0 1.26949621134 0">
             <joint name="right_spring_pivot" />
-            <inertial pos="0.067478 -8.7e-05 -0.001005" mass="0.084" fullinertia="8.216892e-06 0.000117534197 0.000121888451 -7.2833e-08 -4.38025e-06 9.231e-09" />
+            <inertial pos="0.059368 -0.000111 -0.001283" mass="0.065788" fullinertia="7.859455e-06 8.2694472e-05 8.7093364e-05 -1.3346e-08 -3.695355e-06 1.1272e-08" />
             <geom mesh="spring_link_upper" pos="0 -0.0155 0" rgba=".75 .75 .78 1" />
             <body name="right_spring_lower" pos="0.137762986753 0 0" euler="0 3.14159265359 0">
-              <joint name="right_spring_extension" type="slide" axis="-1 0 0" damping="1" armature="0.001" />
-              <inertial pos="0 0 0" mass="1e-6" diaginertia="1e-10 1e-10 1e-10" />
+              <joint name="right_spring_extension" type="slide" axis="-1 0 0" damping="1" />
+              <inertial pos="0.03722 0 0" mass="0.018210999999999998" fullinertia="3.33596e-07 1.485453e-05 1.4832904e-05 0 0 0" />
               <geom mesh="spring_link_lower" rgba=".8 .8 .85 1" />
               <site name="right_spring_D" />
             </body>
