@@ -1,17 +1,59 @@
-function [result,outputFolder]=export_stage1_checkpoint_best(logFolder,destination)
+function [result,outputFolder]=export_stage1_checkpoint_best(logFolder,destination,sharedCheckpoints)
 % Export the best completed Stage 1 checkpoint without resuming optimization.
 arguments
  logFolder (1,1) string
  destination (1,1) string = ""
+ sharedCheckpoints string = strings(0,1)
 end
 root=fileparts(mfilename('fullpath'));
 addpath(genpath(fullfile(root,'common')),fullfile(root,'stage1_point_mass'));
 logFolder=string(logFolder);
 if ~isfolder(logFolder), error('Stage 1 log folder was not found: %s',logFolder); end
+if isfile(fullfile(logFolder,'both.mat'))
+ a=stage1_completed_checkpoint_files(fullfile(logFolder,'spring','checkpoints'));
+ b=stage1_completed_checkpoint_files(fullfile(logFolder,'rigid','checkpoints'));
+ sharedCheckpoints=intersect(string({a.name}),string({b.name}));
+ broadDone=0; narrowDone=0; keep=strings(0,1);
+ for name=sharedCheckpoints(:)'
+  left=load(fullfile(logFolder,'spring','checkpoints',name),'record');
+  right=load(fullfile(logFolder,'rigid','checkpoints',name),'record');
+  assert(left.record.first==right.record.first && left.record.last==right.record.last,...
+   'Spring/rigid checkpoint positions differ: %s',name);
+  % Include only contiguous chunks from the beginning of each search box.
+  prefix=regexprep(name,'\d+\.mat$','');
+  index=str2double(regexp(name,'\d+(?=\.mat$)','match','once'));
+  if index>1 && ~ismember(prefix+sprintf('%05d.mat',index-1),keep), continue; end
+  keep(end+1)=name;
+  n=left.record.last-left.record.first+1;
+  if startsWith(name,'broad_'), broadDone=broadDone+n; else, narrowDone=narrowDone+n; end
+ end
+ sharedCheckpoints=keep;
+ assert(broadDone>0,'No common completed broad checkpoints.');
+ if strlength(destination)==0
+  [parent,base]=fileparts(logFolder);
+  destination=fullfile(parent,sprintf('%s_%d_%d',base,broadDone,narrowDone));
+ end
+ outputFolder=char(destination); result=struct;
+ for key={'spring','rigid'}
+  model=key{1};
+  result.(model)=export_stage1_checkpoint_best(fullfile(logFolder,model),fullfile(destination,model),sharedCheckpoints);
+ end
+ return
+end
 [~,logName]=fileparts(char(logFolder));
 settingsFile=fullfile(logFolder,'settings.mat');
 assert(isfile(settingsFile),'Stage 1 settings.mat was not found: %s',settingsFile);
 saved=load(settingsFile,'cfg','p'); cfg=saved.cfg; p=saved.p;
+paired=isfile(fullfile(fileparts(logFolder),'both.mat'));
+sourceMass=p.m;
+if paired
+ p=apply_hip_motor_mass(robot_parameters(),cfg.legCount);
+ % Scale the physical Fx box so the same normalized rows preserve Fx/m.
+ for field={'lower','upper','initial'}
+  k=field{1}; cfg.(k)(cfg.index.fx)=cfg.(k)(cfg.index.fx)*(p.m/sourceMass);
+ end
+ cfg.startMass=p.m;
+end
 checkpoints=fullfile(logFolder,'checkpoints');
 assert(isfolder(checkpoints),'Checkpoint folder was not found: %s',checkpoints);
 adaptive=isfield(cfg,'adaptiveSwing') && cfg.adaptiveSwing;
@@ -29,8 +71,26 @@ for file=files'
  broadToken=regexp(name,'^broad_(\d+)\.mat$','tokens','once');
  narrowToken=regexp(name,'^narrow(?:_near)?(?:_box_\d+)?_(\d+)\.mat$','tokens','once');
  if isempty(broadToken) && isempty(narrowToken), continue; end
+ if ~isempty(sharedCheckpoints) && ~ismember(string(name),sharedCheckpoints), continue; end
  savedRecord=load(fullfile(file.folder,name),'record'); record=savedRecord.record;
  if ~isfield(record,'last'), continue; end
+ if paired
+  if isempty(broadToken)
+   narrowDone=narrowDone+record.last-record.first+1;
+  else
+   broadDone=max(broadDone,record.last);
+  end
+  auditPath=fullfile(checkpoints,regexprep(name,'_(\d+)\.mat$','_swing_$1.mat'));
+  if ~isfile(auditPath), continue; end
+  audit=load(auditPath,'accepted');
+  if isempty(audit.accepted), continue; end
+  if isempty(broadToken)
+   bestNarrow=consider(bestNarrow,audit.accepted.x(:)','narrow',name,cfg.finalNodes);
+  else
+   bestBroad=consider(bestBroad,audit.accepted.x(:)','broad',name,cfg.finalNodes);
+  end
+  continue
+ end
  if ~isempty(broadToken)
   broadDone=max(broadDone,record.last);
   if adaptive
@@ -53,25 +113,29 @@ for file=files'
   end
  else
   narrowDone=narrowDone+record.last-record.first+1;
-  if isfield(record,'x') && ~isempty(record.x)
+  if ~adaptive && isfield(record,'x') && ~isempty(record.x)
    bestNarrow=consider(bestNarrow,record.x,'narrow',name,cfg.narrowNodes);
-   if adaptive
+  elseif adaptive
     % Adaptive runs save the verified swing separately from the stance checkpoint.
     auditPath=fullfile(checkpoints,regexprep(name,'_(\d+)\.mat$','_swing_$1.mat'));
     if isfile(auditPath)
      audit=load(auditPath,'accepted');
      if ~isempty(audit.accepted)
       bestNarrow=choose(bestNarrow,audit.accepted.x,audit.accepted.stance,'narrow',name);
-      if strcmp(bestNarrow.source,name) && isequal(bestNarrow.x,audit.accepted.x)
+      if ~isempty(bestNarrow) && strcmp(bestNarrow.source,name) && isequal(bestNarrow.x,audit.accepted.x)
        bestNarrow.swing=audit.accepted.swing;
       end
      end
     end
-   end
   end
  end
 end
-if narrowDone>0
+
+if paired && isempty(bestNarrow) && isempty(bestBroad)
+ warning('No verified checkpoint passed current stance constraints in %s.',logFolder);
+ result=[]; outputFolder=''; return
+end
+if narrowDone>0 && (~(paired || adaptive) || ~isempty(bestNarrow))
  best=bestNarrow;
  assert(~isempty(best),'Completed narrow checkpoints contain no feasible candidate.');
 else
@@ -94,12 +158,29 @@ result.broadCompletedStarts=broadDone;
 result.stageStats=struct('global',struct('starts',broadDone),...
  'local',struct('starts',narrowDone),'polish',struct('starts',0));
 if isfield(best,'swing'), result.swing=best.swing; end
+if paired
+ result.sourceMass=sourceMass;
+ result.checkpointSource=best.source;
+ audit=load(fullfile(checkpoints,regexprep(best.source,'_(\d+)\.mat$','_swing_$1.mat')),'accepted');
+ if isfield(saved.p,'hipMotorCount') && abs(sourceMass-p.m)<1e-12
+  result.swing=audit.accepted.swing;
+ else
+  % Retain the original inverse dynamics only as an unverified Stage 8 seed.
+  result.swingSeed=audit.accepted.swing.multibody;
+ end
+end
 outputFolder=fullfile(fileparts(logFolder),sprintf('%s_%d_%d',...
  logName,broadDone,narrowDone));
 if strlength(destination)>0, outputFolder=char(destination); end
 if ~isfolder(outputFolder), mkdir(outputFolder); end
 save(fullfile(outputFolder,'result.mat'),'result','-v7');
-copyfile(settingsFile,fullfile(outputFolder,'settings.mat'));
+if paired
+ settingsName='settings.mat';
+ if isfolder(fullfile(outputFolder,'checkpoints')), settingsName='export_settings.mat'; end
+ save(fullfile(outputFolder,settingsName),'cfg','p');
+else
+ copyfile(settingsFile,fullfile(outputFolder,'settings.mat'));
+end
 export=result;
 legacyFields=intersect(fieldnames(export.final.body),{'horizontalGRF','verticalGRF'});
 if ~isempty(legacyFields), export.final.body=rmfield(export.final.body,legacyFields); end
@@ -118,6 +199,10 @@ fid=fopen(fullfile(outputFolder,'result.txt'),'w');
 assert(fid>0,'Could not write result.txt');
 fprintf(fid,'Source log: %s\nSource checkpoint: %s\nSelected stage: %s\n',logFolder,best.source,best.stage);
 fprintf(fid,'Completed broad starts: %d\nCompleted narrow starts: %d\n',broadDone,narrowDone);
+if paired
+ fprintf(fid,'Source mass [kg]: %.12g\nReevaluated mass [kg]: %.12g\n',sourceMass,p.m);
+ if ~isfield(result,'swing'), fprintf(fid,'Swing seed verified on source model only. Revalidate in Stage 8.\n'); end
+end
 fprintf(fid,'Objective: %.15g\nSpeed [m/s]: %.15g\nCoT: %.15g\nMax violation: %.15g\n',...
  final.objective,final.body.speed,final.cot,final.maxViolation);
 fprintf(fid,'T_st [s]: %.15g\nT_fl [s]: %.15g\nT_sw [s]: %.15g\n',...

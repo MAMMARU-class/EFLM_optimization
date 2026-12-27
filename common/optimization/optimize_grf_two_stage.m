@@ -15,6 +15,7 @@ if adaptive
 end
 if ~paired || ~isfield(cfg,'broadNodes'), cfg.broadNodes=cfg.nodes; end
 cfg.flightEndpointsOnly=cfg.layoutVersion==4;
+cfg.startMass=p.m;
 if cfg.layoutVersion==4
  springEnabled=~isfield(cfg,'springEnabled') || cfg.springEnabled;
  if ~paired, cfg.toeAngleStartTable=build_toe_angle_start_table(p,springEnabled); end

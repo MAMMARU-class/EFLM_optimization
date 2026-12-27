@@ -46,7 +46,7 @@ if isfield(fixed,'springMassMergedIntoL2') && fixed.springMassMergedIntoL2
 else
  massModel='multi_body';
 end
-leg=robot_parameters(massModel);
+leg=apply_hip_motor_mass(robot_parameters(massModel),2);
 useSpringBoundary=isfield(stance,'springStartScale');
 assert(useSpringBoundary || max(abs(stance.spring([1,end],1)))<1e-5,...
  'Swing spring release requires both stance boundary displacements below 0.01 mm.');

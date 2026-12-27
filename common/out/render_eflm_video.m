@@ -1,5 +1,5 @@
 function render_eflm_video(result,folder)
-% Saved-result-only rendering. Old EFLM colors; no leg is shown in flight.
+% Show the saved multibody swing when available.
 r=result.final; p=result.parameters; cfg=result.settings; b=r.body;
 dest=fullfile(folder,'animation'); if ~isfolder(dest), mkdir(dest); end
 vid=VideoWriter(fullfile(dest,'motion.mp4'),'MPEG-4'); vid.FrameRate=cfg.fps;
@@ -13,6 +13,11 @@ ymax=max([b.z;b.flightZ]);
 ymin=ymin-.025; ymax=ymax+.035;
 ylimits=[ymin,ymax];
 xlimits=[xmin-.025,xmax+.025];
+c=stage1_swing_cycle(result);
+if ~isempty(c)
+ xlimits=xlimits+[-.35 .35];
+ ylimits=[min(0,min(c.z))-.04,max(c.z)+.12];
+end
 frameWidth=1280;
 plotHeight=frameWidth*diff(ylimits)/diff(xlimits);
 frameHeight=2*ceil((plotHeight+70)/2); % room for labels/title; MPEG-4 requires even pixels
@@ -22,11 +27,12 @@ minimumSeconds=4;
 if isfield(cfg,'minimumVideoSeconds'), minimumSeconds=cfg.minimumVideoSeconds; end
 duration=max(minimumSeconds,cfg.cycles*b.T/cfg.playbackSpeed);
 playbackSpeed=cfg.cycles*b.T/duration;
-renderInfo=struct('direction','XDir reverse: positive simulation x displayed left',...
+renderInfo=struct('direction','positive x to the right',...
  'flight','body only; leg hidden','rigidLinkColor','black','springColor','blue',...
  'playbackSpeed',playbackSpeed,'fps',cfg.fps,'createdAt',char(datetime('now')),...
  'camera','fixed','xlimits',xlimits,'ylimits',ylimits,...
  'frameSize',[frameWidth frameHeight]);
+if ~isempty(c), renderInfo.flight='Stage 1 multibody swing'; end
 save(fullfile(dest,'render_settings.mat'),'renderInfo');
 ax=axes(fig,'Units','normalized','OuterPosition',[0 0 1 1]); hold(ax,'on');
 plot(ax,xlimits,[0 0],'k-');
@@ -36,9 +42,10 @@ active=plot(ax,NaN,NaN,'ro','MarkerFaceColor','r','MarkerEdgeColor','k','MarkerS
 passive=plot(ax,NaN,NaN,'ko','MarkerFaceColor','w','MarkerSize',8);
 body=plot(ax,NaN,NaN,'bo','MarkerFaceColor','b','MarkerSize',10);
 axis(ax,'equal'); xlim(ax,xlimits); ylim(ax,ylimits); grid(ax,'on');
-set(ax,'XDir','reverse'); xlabel(ax,'x [m] (forward displayed left)'); ylabel(ax,'z [m]');
+set(ax,'XDir','normal'); xlabel(ax,'x [m]'); ylabel(ax,'z [m]');
 isDiagnostic=isfield(result,'status') && contains(result.status,'diagnostic');
 flightPreviewSaved=false;
+if ~isempty(c), drawPair=stage1_leg_pair(ax,result,c); end
 for tt=linspace(0,cfg.cycles*b.T,max(2,ceil(duration*cfg.fps)))
  cycle=min(cfg.cycles-1,floor(tt/b.T)); t=tt-cycle*b.T;
  if t<=b.Ts
@@ -53,7 +60,10 @@ for tt=linspace(0,cfg.cycles*b.T,max(2,ceil(duration*cfg.fps)))
   label='Flight: ballistic body (leg hidden)';
  end
  x=x+cycle*b.distance;
- if t<=b.Ts
+ if ~isempty(c)
+  drawPair(tt,x,z);
+  if t>b.Ts, label='Flight: multibody swing'; end
+ elseif t<=b.Ts
   [~,~,pts]=eflm_geometry(angles(1),angles(2),s,p);
   pts=squeeze(pts)'; pts=pts+[x z];
   set(link,'XData',[pts([1 3 4],1);NaN;pts([5 6],1)],...

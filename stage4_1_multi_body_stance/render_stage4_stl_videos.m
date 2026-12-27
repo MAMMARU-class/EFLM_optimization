@@ -25,7 +25,8 @@ model=fullfile(root,'model','leg_model');
 mount=jsondecode(fileread(fullfile(model,'mujoco','parameters.json')));
 meshNames={'body','thigh_L1','shank_L2','toe_L4','spring_link_upper','spring_link_lower'};
 meshes=cell(size(meshNames));
-for i=1:numel(meshes)
+meshes{1}=biped_trunk_mesh(model,1+fixedSwing);
+for i=2:numel(meshes)
  part=stlread(fullfile(model,'stl',[meshNames{i},'.stl']));
  meshes{i}=struct('faces',part.ConnectivityList,'vertices',part.Points);
  if size(meshes{i}.faces,1)>18000, meshes{i}=reducepatch(meshes{i},18000); end
@@ -119,9 +120,9 @@ save(fullfile(dest,'render_settings.mat'),'renderInfo');
     t=min(time,b.T);
     [q,stance]=stage4Pose(t);
    end
-   drawMeshes(parts,q,stance,0,meshes);
+   drawMeshes(parts,q,stance,-.0522,meshes);
    if fixedSwing
-    drawMeshes(swingParts,[q(1:3),p.fixedSwing.angles],true,.08,swingMeshes);
+    drawMeshes(swingParts,[q(1:3),p.fixedSwing.angles],true,.0522,swingMeshes);
    end
    if stage5
     label='Flight reference';
@@ -193,9 +194,9 @@ save(fullfile(dest,'render_settings.mat'),'renderInfo');
   C=B+[p.L2,0,0]*rot(k)';
   D=C+[-p.LB,0,0]*rot(ankle)';
   delta=D-A; axisAngle=atan2(-delta(3),delta(1));
-  origins=[hip-mount.hip_origin_in_body_m(:)'*rot(phi)';hip;B;C;...
-   A+mount.spring_upper_mesh_offset_m(:)'*rot(axisAngle)';D];
-  rotations={rot(phi)*diag([-1 -1 1]),rot(h),rot(k),rot(ankle),rot(axisAngle),rot(axisAngle+pi)};
+  offset=mount.spring_upper_mesh_offset_m(:)'; offset(2)=sign(depth)*abs(offset(2));
+  origins=[q(1),0,q(2);hip;B;C;A+offset*rot(axisAngle)';D];
+  rotations={rot(phi),rot(h),rot(k),rot(ankle),rot(axisAngle),rot(axisAngle+pi)};
   for j=1:numel(handles)
    if ~isgraphics(handles(j)), continue; end
    if j==1 || stance

@@ -1,5 +1,6 @@
 function p=stage4_fixed_swing_parameters(p)
 % Fold the rigidly held swing leg into the body mass properties at the hip.
+p=apply_hip_motor_mass(p,2);
 [k,s]=ndgrid(linspace(p.jointLower(2),p.jointUpper(2),181),linspace(0,p.smax,41));
 d=exact_polar_geometry(k,s,p);
 hip=pi/2-d.beta;

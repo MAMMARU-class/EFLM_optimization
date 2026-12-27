@@ -31,6 +31,7 @@ end
 source=char(defaults.stage1Folder);
 if ~isempty(reuseFolder), source=fullfile(reuseFolder,'stage1'); end
 if isempty(source), source=latestSource(); end
+if isfile(fullfile(source,'both.mat')), source=fullfile(source,model); end
 settings=load(fullfile(source,'settings.mat'),'cfg');
 elastic=~isfield(settings.cfg,'springEnabled') || settings.cfg.springEnabled;
 assert(elastic==strcmp(model,'spring'),'Stage 1 source does not match the requested model.');

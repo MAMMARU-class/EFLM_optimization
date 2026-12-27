@@ -84,7 +84,18 @@ ylabel(ax,'$\mathrm{angle}\;[\mathrm{deg}]$','Interpreter','latex');
 legend(ax,{'$\mathrm{hip}$','$\mathrm{knee}$','$\mathrm{ankle}$'},...
  'Location','best','Interpreter','latex');
 
-ax=nexttile(layout); plot(ax,b.t,r.tau,'LineWidth',2);
+ax=nexttile(layout); c=stage1_swing_cycle(result);
+if isempty(c)
+ plot(ax,b.t,r.tau,'LineWidth',2);
+else
+ sw=c.sw;
+ writetable(array2table([sw.t,b.Ts+sw.t,sw.q,sw.qd,sw.springDisplacement,sw.tau],...
+  'VariableNames',{'swingTime','cycleTime','qh','qk','dqh','dqk','ds','tauH','tauK'}),...
+  fullfile(folder,'swing.csv'));
+ plot(ax,c.t,c.tau,'LineWidth',2); xlim(ax,[0 c.T]);
+ xregion(ax,b.Ts,c.T,'FaceColor',[.65 .65 .65],'FaceAlpha',.22,'HandleVisibility','off');
+ xlabel(ax,'time [s]');
+end
 ylabel(ax,'$\mathrm{torque}\;[\mathrm{N\,m}]$','Interpreter','latex');
 legend(ax,{'$\mathrm{hip}$','$\mathrm{knee}$'},'Location','best','Interpreter','latex');
 

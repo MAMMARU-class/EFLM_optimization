@@ -5,7 +5,8 @@ if nargin<7, onGenerated=[]; end
 p=robot_parameters(); lo=cfg.lower; width=cfg.upper-lo;
 adaptive=isfield(cfg,'adaptiveSwing') && cfg.adaptiveSwing;
 flightTiming=adaptive && isfield(cfg,'adaptiveFlightTime') && cfg.adaptiveFlightTime;
-if isfield(cfg,'legCount'), p.m=p.m*cfg.legCount; end
+if isfield(cfg,'legCount'), p=apply_hip_motor_mass(p,cfg.legCount); end
+if isfield(cfg,'startMass'), p.m=cfg.startMass; end
 lb=lo+problem.lb.*width; ub=lo+problem.ub.*width;
 assert(all(lb<=ub),'EFLM:Bounds','Start-generation bounds are empty.');
 op=spline_operators(cfg.controlCount,1); w=op.I(2:end-1);

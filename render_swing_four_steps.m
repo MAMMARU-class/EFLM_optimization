@@ -33,8 +33,9 @@ model=fullfile(root,'model','leg_model');
 mount=jsondecode(fileread(fullfile(model,'mujoco','parameters.json')));
 names={'body','thigh_L1','shank_L2','toe_L4','spring_link_upper','spring_link_lower'};
 mesh=cell(2,numel(names));
+mesh{1,1}=biped_trunk_mesh(model,2);
 for side=1:2
- for part=1:numel(names)
+ for part=2:numel(names)
   source=fullfile(model,'stl',[names{part},'.stl']);
   if side==2 && part>1
    source=fullfile(model,'stl','mirrored',[names{part},'.stl']);
@@ -102,7 +103,7 @@ for frame=1:frames
   q=[hip,0,angles];
   if stage==6 || active
    for part=2:6
-    drawPart(legPatches(side,part-1),mesh{side,part},q,part,.075*(side-1));
+    drawPart(legPatches(side,part-1),mesh{side,part},q,part,.0522*(2*side-3));
    end
    set(rods(side),'Visible','off');
   else
@@ -110,7 +111,7 @@ for frame=1:frames
    [~,~,points]=eflm_geometry(angles(1),angles(2),springValue,p);
    points=squeeze(points)';
    chain=points([1,3,4,6],:)+hip;
-   set(rods(side),'XData',chain(:,1),'YData',.075*(side-1)*ones(4,1),...
+   set(rods(side),'XData',chain(:,1),'YData',.0522*(2*side-3)*ones(4,1),...
     'ZData',chain(:,2),'Visible','on');
   end
  end
@@ -146,9 +147,9 @@ fprintf('Stage %d four-step video: %s\n',stage,fullfile(destination,'motion.mp4'
   C=B+[p.L2,0,0]*rotation(k)';
   D=C+[-p.LB,0,0]*rotation(footAngle)';
   delta=D-A; springAngle=atan2(-delta(3),delta(1));
-  origins=[origin3d-mount.hip_origin_in_body_m(:)'*rotation(phi)';origin3d;B;C;...
-   A+mount.spring_upper_mesh_offset_m(:)'*rotation(springAngle)';D];
-  rotations={rotation(phi)*diag([-1 -1 1]),rotation(h),rotation(k),...
+  offset=mount.spring_upper_mesh_offset_m(:)'; offset(2)=sign(depth)*abs(offset(2));
+  origins=[q(1),0,q(2);origin3d;B;C;A+offset*rotation(springAngle)';D];
+  rotations={rotation(phi),rotation(h),rotation(k),...
    rotation(footAngle),rotation(springAngle),rotation(springAngle+pi)};
   set(handle,'Vertices',shape.vertices*rotations{part}'+origins(part,:),...
    'Visible','on');

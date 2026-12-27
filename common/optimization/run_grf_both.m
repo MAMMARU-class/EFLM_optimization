@@ -34,6 +34,7 @@ prepare_optimization_pool(cfg);
 guard=onCleanup(@()optimization_warning_mode('restore',cfg));
 optimization_warning_mode('disable',cfg);
 for m=1:2
+ configs{m}.startMass=p.m;
  tabs{m}=build_exact_geometry_cache(p,m==1);
  screens{m}=build_toe_angle_start_table(p,m==1);
 end

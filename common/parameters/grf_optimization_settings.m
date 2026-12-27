@@ -85,7 +85,7 @@ validateattributes(cfg.diagnosticFullResults,{'logical'},{'scalar'});
 validateattributes(cfg.startRecoveryIterations,{'numeric'},{'scalar','integer','positive','finite'});
 validateattributes(cfg.diagnosticLogging,{'logical'},{'scalar'});
 validateattributes(cfg.legCount,{'numeric'},{'scalar','integer','>=',1,'<=',2});
-p.m=p.m*cfg.legCount;
+p=apply_hip_motor_mass(p,cfg.legCount);
 if ~cfg.springEnabled, cfg.model='stage1_point_mass_rigid'; end
 validateattributes(cfg.minimumInteriorSpringDisplacement,{'numeric'},{'scalar','real','finite','>=',0,'<=',p.smax});
 if any(cfg.lower>=cfg.upper) || any(cfg.initial<cfg.lower | cfg.initial>cfg.upper) || ...
