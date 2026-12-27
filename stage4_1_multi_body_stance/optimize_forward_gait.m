@@ -3,9 +3,13 @@ function [result,folder]=optimize_forward_gait(seed,stage,maxIterations,outputFo
 root=fileparts(fileparts(mfilename('fullpath')));
 source=load(fullfile(seed.stanceFolder,'result.mat'),'result');
 stance=source.result.final; fixed=source.result.parameters;
+if stage==8
+ stance=seed.stance;
+ fixed=struct('springEnabled',seed.springEnabled);
+end
 model='multi_body_merged_spring';
 if ~isfield(fixed,'springMassMergedIntoL2') || ~fixed.springMassMergedIntoL2, model='multi_body'; end
-p=robot_parameters(model);
+p=apply_hip_motor_mass(robot_parameters(model),2);
 p.springEnabled=~isfield(fixed,'springEnabled') || fixed.springEnabled;
 bodyMass=sum(p.linkMass([1,6]));
 bodyCOM=p.linkMass([1,6])'*p.linkCOM([1,6],:)/bodyMass;
@@ -17,7 +21,7 @@ knots=[zeros(1,4),(1:n-4)/(n-3),ones(1,4)];
 simple=seed.simplified;
 if isfield(seed,'swingTorqueControls')
  swingSeed=seed.swingTorqueControls;
-elseif stage==7 && isfield(seed,'trajectory')
+elseif stage>=7 && isfield(seed,'trajectory')
  [init_tt,init_rows]=unique(seed.trajectory.time,'stable');
  swingSeed=spline_basis(init_tt/T,knots,3)\seed.trajectory.torque(init_rows,1:2);
 else
@@ -41,11 +45,13 @@ end
 swingSeed=max(-p.tauMax,min(p.tauMax,swingSeed));
 if stage==6, swingSeed([1,end],:)=stance.tau([end,1],:); end
 torqueJumpWeight=1;
+if stage==8, torqueJumpWeight=0; end
 stanceSeed=spline_basis(stance.time/Ts,knots,3)\stance.tau;
 stanceSeed=max(-p.tauMax,min(p.tauMax,stanceSeed));
 stanceSeed([1,end],:)=stance.tau([1,end],:);
 % Prescribed hip position, velocity and acceleration for Stage 6.
 qStart=stance.state(1,1:12)'; qEnd=stance.state(end,1:12)';
+if stage==6
 flightPP=cell(1,2); stancePP=cell(1,2);
 [startRate,~,~]=torque_dynamics_stage4(qStart,stance.tau(1,:),fixed);
 [endRate,~,~]=torque_dynamics_stage4(qEnd,stance.tau(end,:),fixed);
@@ -57,13 +63,17 @@ for init_j=1:2
  flightPP{init_j}=mkpp([0,Tf],flipud(init_coefficients./Tf.^(0:5)')');
  stancePP{init_j}=spline(stance.time',[qStart(init_j+6),stance.state(:,init_j)',qEnd(init_j+6)]);
 end
-if stage==6
  x0=reshape(swingSeed(2:end-1,:)/p.tauMax,[],1);
  lower=-ones(size(x0)); upper=ones(size(x0));
 else
- target=load(fullfile(source.result.sourceFolder,'result.mat'),'result');
- targetSpeed=target.result.final.body.speed;
- [~,i]=min(abs(seed.trajectory.time-Tf)); other=seed.trajectory.state(i,:)';
+ if stage==8
+  targetSpeed=stance.speed;
+  other=seed.otherInitialState;
+ else
+  target=load(fullfile(source.result.sourceFolder,'result.mat'),'result');
+  targetSpeed=target.result.final.body.speed;
+  [~,i]=min(abs(seed.trajectory.time-Tf)); other=seed.trajectory.state(i,:)';
+ end
  initialQ=[qStart(1:2);qStart(4:6);other(4:6)];
  initialV=[qStart(7:8);qStart(10:12);other(10:12)];
  initialQ(1)=0;
@@ -74,29 +84,60 @@ end
 last=[]; cached=[]; best=[]; bestViolation=Inf; bestCost=Inf;
 opts=optimoptions('fmincon','Algorithm','sqp','Display','off','MaxIterations',maxIterations,'FiniteDifferenceStepSize',1e-5,...
  'MaxFunctionEvaluations',max(10000,200*maxIterations),'ConstraintTolerance',1e-6);
+if stage==8 && isfield(seed,'resumeVariables')
+ x0=seed.resumeVariables(:);
+ assert(numel(x0)==numel(lower) && all(isfinite(x0)) && all(x0>=lower-1e-9) && all(x0<=upper+1e-9),...
+  'Saved Stage 8 variables do not fit the current problem.');
+ fprintf('Stage 8 | evaluating saved starting point at 301 nodes per phase...\n');
+else
+ if stage==8, fprintf('Stage 8 | evaluating initial trajectory at 301 nodes per phase...\n'); end
+end
 retain(x0);
 assert(~isempty(best),'Initial torque trajectory could not be integrated.');
+if stage==8
+ initialResidual=residual(x0);
+ assert(numel(initialResidual)==602*30+22 && all(isfinite(initialResidual)),...
+  'Invalid Stage 8 sample residual vector.');
+ fprintf('Stage 8 | unweighted residuals %d | variables %d\n',numel(initialResidual),numel(x0));
+end
 if maxIterations>0
+ if stage==8 && isfield(seed,'directPerformance') && seed.directPerformance
+  fprintf('Stage 8 | direct performance starting | initial max violation %.9g\n',bestViolation);
+  progress=stage6_solver_progress('direct performance',maxIterations,'Stage 8');
+  phaseOpts=optimoptions(opts,'OutputFcn',@(x,values,state)track(x,values,state,progress,false,false));
+  x=fmincon(@cost,best,[],[],[],[],lower,upper,@constraints,phaseOpts); retain(x);
+ else
  progress=stage6_solver_progress('LSQ recovery',min(60,maxIterations),sprintf('Stage %d',stage));
  lsq=optimoptions('lsqnonlin','Display','off','MaxIterations',min(60,maxIterations),'FiniteDifferenceStepSize',1e-5,...
   'OutputFcn',@(x,values,state)track(x,values,state,progress,false,true));
  x=lsqnonlin(@residual,x0,lower,upper,lsq); retain(x);
+ recoveryStart=x;
  for round=1:recoveryRounds
   if bestViolation<=1e-5, break; end
   previousViolation=bestViolation;
-  x=best; r=run(x);
+  x=best;
+  if stage==8, x=recoveryStart; end
+  r=run(x);
   progress=stage6_solver_progress(sprintf('recovery %d',round),maxIterations,sprintf('Stage %d',stage));
-  phaseOpts=optimoptions(opts,'OutputFcn',@(x,values,state)track(x,values,state,progress,true,true));
-  z=fmincon(@recoveryCost,[x;max([0;r.c;abs(r.e)])],[],[],[],[],...
-   [lower;0],[upper;Inf],@relaxed,phaseOpts);
-  retain(z(1:end-1));
+  if stage==8
+   phaseOpts=optimoptions(opts,'OutputFcn',@(x,values,state)track(x,values,state,progress,false,true));
+   z=fmincon(@recoveryCost,x,[],[],[],[],lower,upper,[],phaseOpts);
+   retain(z);
+   recoveryStart=z;
+  else
+   phaseOpts=optimoptions(opts,'OutputFcn',@(x,values,state)track(x,values,state,progress,true,true));
+   z=fmincon(@recoveryCost,[x;max([0;r.c;abs(r.e)])],[],[],[],[],...
+    [lower;0],[upper;Inf],@relaxed,phaseOpts);
+   retain(z(1:end-1));
+  end
   fprintf('Stage %d | recovery %d | max violation %.9g\n',stage,round,bestViolation);
-  if bestViolation>=previousViolation && isequal(best,x), break; end
+  if stage~=8 && bestViolation>=previousViolation && isequal(best,x), break; end
  end
  if bestViolation<=1e-5
   progress=stage6_solver_progress('performance',maxIterations,sprintf('Stage %d',stage));
   phaseOpts=optimoptions(opts,'OutputFcn',@(x,values,state)track(x,values,state,progress,false,false));
   x=fmincon(@cost,best,[],[],[],[],lower,upper,@constraints,phaseOpts); retain(x);
+ end
  end
 end
 r=run(best); result=seed;
@@ -106,19 +147,29 @@ result.stanceTorqueControls=r.stanceControls; result.trajectory=r.trajectory;
 result.maxViolation=bestViolation; result.swingConstraintsSatisfied=bestViolation<=1e-5;
 result.inequalityResiduals=r.c;
 result.equalityResiduals=r.e;
-result.controlCount=n; result.jointOptimization=stage==7;
+result.controlCount=n; result.jointOptimization=stage>=7;
 result.matchFootVelocity=true; result.matchFootAcceleration=false; result.matchTorqueRate=false;
 result.speed=r.speed; result.cot=r.cot; result.cost=r.cost;
 result.stanceTime=r.Ts; result.flightTime=r.Tf; result.swingTime=r.Ts+2*r.Tf;
 result.vx0=r.vx0; result.thetaL=r.thetaL; result.r0=r.r0;
 result.peakBodyMoment=max(abs(r.trajectory.moment)); result.normalizedMomentCost=r.momentCost;
-if stage==7
+if stage>=7
  result.targetStage1Speed=targetSpeed;
  result.endpointTorqueJump=r.endpointTorqueJump;
  result.torqueJumpWeight=torqueJumpWeight;
  result.torqueJumpCost=r.torqueJumpCost;
 end
+if stage==8
+ result.initialVariables=x0;
+ result.bodyMomentWeight=1;
+ result.stage1Cost=stage1_target_cost(r.speed,r.cot,source.result.settings);
+ result.settings=source.result.settings;
+ result.modelMass=mass;
+ result.valid=result.swingConstraintsSatisfied;
+ result=rmfield(result,{'stance','otherInitialState','simplified'});
+end
 category='stage6_swing'; if stage==7, category='stage7_joint'; end
+if stage==8, category='stage8_joint'; end
 folder=fullfile(root,'_logs',category,char(datetime('now','Format','yyyyMMdd_HHmmss_SSS')));
 if ~isempty(outputFolder), folder=char(outputFolder); end
 mkdir(folder); save(fullfile(folder,'result.mat'),'result');
@@ -156,9 +207,16 @@ writetable(array2table(data,'VariableNames',names),fullfile(folder,'trajectory.c
  end
  function v=cost(x), r=run(x); v=r.cost; end
  function [c,e]=constraints(x), r=run(x); c=r.c; e=r.e; end
- function v=residual(x), r=run(x); v=[max(0,r.c);r.e]; end
+ function v=residual(x)
+  r=run(x);
+ if stage==8, v=r.sampleResidual;
+  else, v=[max(0,r.c);r.e]; end
+ end
  function [c,e]=relaxed(z), r=run(z(1:end-1)); c=[r.c;r.e;-r.e]-z(end); e=[]; end
  function v=recoveryCost(z)
+  if stage==8
+   r=run(z); v=sum(r.integralResidual.^2); return
+  end
   r=run(z(1:end-1)); a=[max(0,r.c);abs(r.e)];
   v=z(end)+.5*(sum(a)-max(a))/max(1,numel(a)-1);
  end
@@ -181,6 +239,10 @@ writetable(array2table(data,'VariableNames',names),fullfile(folder,'trajectory.c
    if ~strcmp(failure.identifier,'EFLM:ForwardIntegration'), rethrow(failure); end
    if stage==6, nc=13; ne=6; else, nc=31; ne=21; end
    r=struct('c',1e3*ones(nc,1),'e',1e3*ones(ne,1),'cost',1e6);
+   if stage==8
+    r.sampleResidual=1e3*ones(602*30+22,1);
+    r.integralResidual=r.sampleResidual;
+   end
   end
   last=x; cached=r;
  end
@@ -260,12 +322,12 @@ writetable(array2table(data,'VariableNames',names),fullfile(folder,'trajectory.c
    error('EFLM:ForwardIntegration','The integrator stopped before the phase endpoint.');
   end
  end
- function c=limits(q,v,tau,spring,height)
+ function [c,nodes]=limits(q,v,tau,spring,height)
   [lo,hi,rpm]=motor_envelope(v(:,1:2),p);
   c=[q(:,1:2)-p.jointUpper,p.jointLower-q(:,1:2),(tau-hi)/p.tauMax,(lo-tau)/p.tauMax,abs(rpm)/p.rpmLimit-1,...
    -height/L,(spring-p.smax)/p.smax,(-.001-spring)/p.smax];
   if ~p.springEnabled, c(:,end-1:end)=[spring,-spring]/p.smax; end
-  c=max(c,[],1)';
+  nodes=c; c=max(c,[],1)';
  end
  function r=simulateJoint(st,sc,ts,tf,q,v)
   % One stance followed by flight; the terminal state must equal the initial state with legs swapped.
@@ -274,8 +336,10 @@ writetable(array2table(data,'VariableNames',names),fullfile(folder,'trajectory.c
   g=kinematics_stage4(E{1}*q,p); q(1:2)=q(1:2)-g(13:14);
   y0=[q;v]; [~,J]=kinematics_stage4(E{1}*q,p); contactV=J(13:14,:)*E{1}*v;
   y=y0; times=[0,ts,duration]; allT=[]; allY=[]; phases=[];
+  evaluationNodes=121;
+  if stage==8, evaluationNodes=301; end
   for phase=1:2
-   t=linspace(times(phase),times(phase+1),121)';
+   t=linspace(times(phase),times(phase+1),evaluationNodes)';
    [t,Y]=ode15s(@(t,y)jointRhs(t,y,phase,E,st,sc,ts,tf),t,y,odeOptions(times(phase+1)-times(phase)));
    assertIntegrated(t,Y,times(phase+1));
    y=Y(end,:)'; allT=[allT;t]; allY=[allY;Y]; phases=[phases;phase*ones(numel(t),1)];
@@ -287,11 +351,34 @@ writetable(array2table(data,'VariableNames',names),fullfile(folder,'trajectory.c
     [~,u,f,m,s,xy]=jointRhs(allT(j),allY(j,:)',phases(j),E,st,sc,ts,tf); tau(j,:)=u; reaction(j,:)=f; moment(j)=m; spring(j,:)=s; feet(j,:)=xy;
    state(j,:)=[E{1}*allY(j,1:8)';E{1}*allY(j,9:16)']'; otherState(j,:)=[E{2}*allY(j,1:8)';E{2}*allY(j,9:16)']';
   end
-  c=[limits(state(:,4:6),state(:,10:12),tau(:,1:2),spring(:,1),feet(:,2));limits(otherState(:,4:6),otherState(:,10:12),tau(:,3:4),spring(:,2),feet(:,4));...
+  [firstLimits,firstNodes]=limits(state(:,4:6),state(:,10:12),tau(:,1:2),spring(:,1),feet(:,2));
+  [otherLimits,otherNodes]=limits(otherState(:,4:6),otherState(:,10:12),tau(:,3:4),spring(:,2),feet(:,4));
+  c=[firstLimits;otherLimits;...
    max(-reaction(:,2))/(mass*p.g);max(abs(reaction(:,1))-p.frictionCoefficient*reaction(:,2))/(mass*p.g);(.001-d)/L;...
    max(vecnorm(feet(phases==1,1:2),2,2))/L;max(abs(feet(phases==1,2)))/L];
   % No impact reset: the next stance toe must already be on the ground and stationary.
   [g,J]=kinematics_stage4(E{2}*y(1:8),p); e=[e;g(14)/L;J(13:14,:)*E{2}*y(9:16)*timeRef/L];
+  integralResidual=[];
+  if stage==8
+   % Trapezoidal weights within each phase, excluding the duplicated switch time.
+   weights=zeros(N,1);
+   for segment=1:2
+    indices=find(phases==segment); dt=diff(allT(indices));
+    weights(indices)=([dt(1);dt]+[dt;dt(end)])/2;
+    weights(indices([1 end]))=dt([1 end])/2;
+   end
+   weights=weights/duration;
+   pointResidual=[firstNodes,otherNodes,...
+    -reaction(:,2)/(mass*p.g),...
+    (abs(reaction(:,1))-p.frictionCoefficient*reaction(:,2))/(mass*p.g),...
+    vecnorm(feet(:,1:2),2,2)/L,abs(feet(:,2))/L];
+   pointResidual(phases~=1,end-1:end)=0;
+   % LSQ uses one unweighted residual per sample, including satisfied zeros.
+   violations=max(0,pointResidual);
+   boundary=[max(0,(.001-d)/L);e];
+   sampleResidual=[violations(:);boundary];
+   integralResidual=[reshape(sqrt(weights).*violations,[],1);boundary];
+  end
   power=sum(abs(tau.*[state(:,10:11),otherState(:,10:11)]),2);
   cot=trapz(allT,power)/(mass*p.g*max(d,1e-6)); speed=d/duration;
   mc=trapz(allT,(moment/p.tauMax).^2)/duration;
@@ -300,9 +387,18 @@ writetable(array2table(data,'VariableNames',names),fullfile(folder,'trajectory.c
   tr=struct('time',allT,'phase',phases,'state',state,'otherState',otherState,'torque',tau,'moment',moment,'reaction',reaction,'spring',spring,'foot',feet);
   g=kinematics_stage4(E{1}*q,p); rel=g(13:14)-q(1:2);
   momentum=bodyMass*v(1); for side=1:2, [~,J]=kinematics_stage4(E{side}*q,p); momentum=momentum+p.linkMass'*J([1:2:12,17:2:2*numel(p.linkMass)+4],:)*E{side}*v; end
+  if stage==8
+   objective=stage1_target_cost(speed,cot,source.result.settings)+mc;
+  else
+   objective=100*((speed-targetSpeed)/targetSpeed)^2+cot+mc+torqueJumpWeight*jumpCost;
+  end
   r=struct('c',c,'e',e,'trajectory',tr,'swingControls',sc,'stanceControls',st,'speed',speed,'cot',cot,...
    'endpointTorqueJump',jump,'torqueJumpCost',jumpCost,...
-   'cost',100*((speed-targetSpeed)/targetSpeed)^2+cot+mc+torqueJumpWeight*jumpCost,'momentCost',mc,'Ts',ts,'Tf',tf,'vx0',momentum/mass,'thetaL',atan2(rel(1),-rel(2)),'r0',norm(rel));
+   'cost',objective,'momentCost',mc,'Ts',ts,'Tf',tf,'vx0',momentum/mass,'thetaL',atan2(rel(1),-rel(2)),'r0',norm(rel));
+  if stage==8
+   r.sampleResidual=sampleResidual;
+   r.integralResidual=integralResidual;
+  end
  end
  function [dy,torques,reaction,moment,spring,feet]=jointRhs(t,y,phase,E,st,sc,ts,tf)
    sw=ts+2*tf;
