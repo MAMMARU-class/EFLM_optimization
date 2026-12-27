@@ -57,7 +57,7 @@ for name=models
   seed.directPerformance=true;
  end
  fprintf('Stage 8 | %s | %s\n',name,folder);
- [r,out]=optimize_forward_gait(seed,8,options.maxIterations,fullfile(folder,'stage8'),10);
+ [r,out]=optimize_forward_gait(seed,8,options.maxIterations,fullfile(folder,'stage8'),1);
  fid=fopen(fullfile(out,'report.txt'),'a');
  fprintf(fid,'Model: %s\nStage 1: %s\nSwing seed: %s\nMass [kg]: %.12g\nObjective: %s\nCost: %.12g\n',...
   name,src,origin,r.modelMass,s.settings.objectiveKind,r.cost);

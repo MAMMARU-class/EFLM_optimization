@@ -61,7 +61,7 @@ if nargin<1 || (isstruct(overrides) && isscalar(overrides) && ...
     %     Larger speed and smaller CoT reduce J; reference values only set scale.
     %   'speed_target_min_cot': J = w1*(meanSpeed-targetSpeed)^2 + w2*CoT.
     %     Approaches targetSpeed while minimizing CoT; it does not enforce a speed floor.
-    overrides.objectiveKind = 'speed_target_min_cot';
+    overrides.objectiveKind = 'maximize_speed';
     overrides.targetSpeed = 18.6;               % target mean speed [m/s]
     overrides.targetCoT = 0.5;               % CoT normalization reference
     overrides.w1 = 100;

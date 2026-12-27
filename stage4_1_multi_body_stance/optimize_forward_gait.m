@@ -92,11 +92,16 @@ if stage==8 && isfield(seed,'resumeVariables')
 else
  if stage==8, fprintf('Stage 8 | evaluating initial trajectory at 301 nodes per phase...\n'); end
 end
+if stage==8
+ checkpointDir=fullfile(outputFolder,'best');
+ if ~isfolder(checkpointDir), mkdir(checkpointDir); end
+end
+recoveryComparison=table();
 retain(x0);
 assert(~isempty(best),'Initial torque trajectory could not be integrated.');
 if stage==8
  initialResidual=residual(x0);
- assert(numel(initialResidual)==602*30+22 && all(isfinite(initialResidual)),...
+ assert(numel(initialResidual)==602*30+13 && all(isfinite(initialResidual)),...
   'Invalid Stage 8 sample residual vector.');
  fprintf('Stage 8 | unweighted residuals %d | variables %d\n',numel(initialResidual),numel(x0));
 end
@@ -111,6 +116,7 @@ if maxIterations>0
  lsq=optimoptions('lsqnonlin','Display','off','MaxIterations',min(60,maxIterations),'FiniteDifferenceStepSize',1e-5,...
   'OutputFcn',@(x,values,state)track(x,values,state,progress,false,true));
  x=lsqnonlin(@residual,x0,lower,upper,lsq); retain(x);
+ if stage==8, recordRecovery('LSQ',x); end
  recoveryStart=x;
  for round=1:recoveryRounds
   if bestViolation<=1e-5, break; end
@@ -123,6 +129,7 @@ if maxIterations>0
    phaseOpts=optimoptions(opts,'OutputFcn',@(x,values,state)track(x,values,state,progress,false,true));
    z=fmincon(@recoveryCost,x,[],[],[],[],lower,upper,[],phaseOpts);
    retain(z);
+   recordRecovery(sprintf('recovery_%d',round),z);
    recoveryStart=z;
   else
    phaseOpts=optimoptions(opts,'OutputFcn',@(x,values,state)track(x,values,state,progress,true,true));
@@ -141,6 +148,7 @@ if maxIterations>0
  end
 end
 r=run(best); result=seed;
+if stage==8, result.recoveryComparison=recoveryComparison; end
 result.stage=stage; result.forwardDynamics=true; result.variables=best;
 result.simplified=simple; result.swingTorqueControls=r.swingControls;
 result.stanceTorqueControls=r.stanceControls; result.trajectory=r.trajectory;
@@ -188,11 +196,45 @@ else
 end
 writetable(array2table(data,'VariableNames',names),fullfile(folder,'trajectory.csv'));
 
+ function recordRecovery(label,x)
+  a=run(x);
+  row=table(string(label),max([0;a.c;abs(a.e)]),sum(a.sampleResidual.^2),sum(a.integralResidual.^2),...
+   'VariableNames',{'Phase','MaxViolation','SquaredResidualSum','IntegratedSquaredViolation'});
+  recoveryComparison=[recoveryComparison;row];
+  writetable(recoveryComparison,fullfile(outputFolder,'recovery_comparison.csv'));
+  save(fullfile(outputFolder,'recovery_comparison.mat'),'recoveryComparison');
+  fprintf('Stage 8 | %s comparison | max %.9g | squared sum %.9g | integral %.9g\n',label,row.MaxViolation,row.SquaredResidualSum,row.IntegratedSquaredViolation);
+ end
  function retain(x)
   r=run(x); if ~isfield(r,'trajectory'), return; end
   violation=max([0;r.c;abs(r.e)]);
   if isempty(best) || (violation<=1e-5 && (bestViolation>1e-5 || r.cost<bestCost)) || (bestViolation>1e-5 && violation<bestViolation)
    best=x; bestViolation=violation; bestCost=r.cost;
+   if stage==8
+    snapshot=r;
+    snapshot.settings=source.result.settings;
+    snapshot.modelMass=mass;
+    snapshot.flightTime=r.Tf;
+    snapshot.swingTime=r.Ts+2*r.Tf;
+    snapshot.maxViolation=violation;
+    snapshot.swingConstraintsSatisfied=violation<=1e-5;
+    snapshot.variables=x;
+    snapshot.stage=8;
+    snapshot.springEnabled=p.springEnabled;
+    snapshot.maxViolation=violation;
+    snapshot.valid=violation<=1e-5;
+    snapshot.stanceTime=r.Ts;
+    snapshot.inequalityResiduals=r.c;
+    snapshot.equalityResiduals=r.e;
+    try
+     tmpFile=[tempname(checkpointDir) '.mat'];
+     checkpointData=struct('result',snapshot);
+     save(tmpFile,'-struct','checkpointData');
+     movefile(tmpFile,fullfile(checkpointDir,'result.mat'),'f');
+    catch saveError
+     warning('Stage8:Checkpoint','Best candidate output failed: %s',saveError.message);
+    end
+   end
   end
  end
  function stop=track(x,values,state,progress,augmented,recoveryPhase)
@@ -238,9 +280,10 @@ writetable(array2table(data,'VariableNames',names),fullfile(folder,'trajectory.c
   catch failure
    if ~strcmp(failure.identifier,'EFLM:ForwardIntegration'), rethrow(failure); end
    if stage==6, nc=13; ne=6; else, nc=31; ne=21; end
+   if stage==8, ne=12; end
    r=struct('c',1e3*ones(nc,1),'e',1e3*ones(ne,1),'cost',1e6);
    if stage==8
-    r.sampleResidual=1e3*ones(602*30+22,1);
+    r.sampleResidual=1e3*ones(602*30+1+ne,1);
     r.integralResidual=r.sampleResidual;
    end
   end
@@ -305,7 +348,7 @@ writetable(array2table(data,'VariableNames',names),fullfile(folder,'trajectory.c
     [~,ob]=swingRhs(shifted,oy,4-phase,sc); moment(j)=moment(j)+ob(3);
    end
   end
-  c=limits(state(:,4:6),state(:,10:12),tau,spring,foot(:,2)+state(:,2));
+  c=gait_leg_limits(state(:,4:6),state(:,10:12),tau,spring,foot(:,2)+state(:,2),p,L);
   e=[(y(1:3)-qStart(4:6));(y(4:6)-qStart(10:12))*timeRef];
   power=sum(abs(tau.*state(:,10:11)),2);
   mc=trapz(allT,(1-.5*(phases~=2)).*(moment/p.tauMax).^2)/step;
@@ -321,13 +364,6 @@ writetable(array2table(data,'VariableNames',names),fullfile(folder,'trajectory.c
   if abs(t(end)-finish)>1e-10 || any(~isfinite(Y),'all')
    error('EFLM:ForwardIntegration','The integrator stopped before the phase endpoint.');
   end
- end
- function [c,nodes]=limits(q,v,tau,spring,height)
-  [lo,hi,rpm]=motor_envelope(v(:,1:2),p);
-  c=[q(:,1:2)-p.jointUpper,p.jointLower-q(:,1:2),(tau-hi)/p.tauMax,(lo-tau)/p.tauMax,abs(rpm)/p.rpmLimit-1,...
-   -height/L,(spring-p.smax)/p.smax,(-.001-spring)/p.smax];
-  if ~p.springEnabled, c(:,end-1:end)=[spring,-spring]/p.smax; end
-  nodes=c; c=max(c,[],1)';
  end
  function r=simulateJoint(st,sc,ts,tf,q,v)
   % One stance followed by flight; the terminal state must equal the initial state with legs swapped.
@@ -345,19 +381,40 @@ writetable(array2table(data,'VariableNames',names),fullfile(folder,'trajectory.c
    y=Y(end,:)'; allT=[allT;t]; allY=[allY;Y]; phases=[phases;phase*ones(numel(t),1)];
   end
   d=y(1)-q(1); scale=[L;L;ones(6,1)]; vscale=scale/timeRef;
-  swap=[1,2,6,7,8,3,4,5]; e=[(y(1:8)-q(swap)-[d;zeros(7,1)])./scale;(y(9:16)-v(swap))./vscale;contactV*timeRef/L];
+  if stage==8
+   e=contactV*timeRef/L;
+  else
+   swap=[1,2,6,7,8,3,4,5]; e=[(y(1:8)-q(swap)-[d;zeros(7,1)])./scale;(y(9:16)-v(swap))./vscale;contactV*timeRef/L];
+  end
   N=numel(allT); tau=zeros(N,4); reaction=zeros(N,2); spring=zeros(N,2); feet=zeros(N,4); moment=zeros(N,1); state=zeros(N,12); otherState=state;
   for j=1:N
     [~,u,f,m,s,xy]=jointRhs(allT(j),allY(j,:)',phases(j),E,st,sc,ts,tf); tau(j,:)=u; reaction(j,:)=f; moment(j)=m; spring(j,:)=s; feet(j,:)=xy;
    state(j,:)=[E{1}*allY(j,1:8)';E{1}*allY(j,9:16)']'; otherState(j,:)=[E{2}*allY(j,1:8)';E{2}*allY(j,9:16)']';
   end
-  [firstLimits,firstNodes]=limits(state(:,4:6),state(:,10:12),tau(:,1:2),spring(:,1),feet(:,2));
-  [otherLimits,otherNodes]=limits(otherState(:,4:6),otherState(:,10:12),tau(:,3:4),spring(:,2),feet(:,4));
+  [firstLimits,firstNodes]=gait_leg_limits(state(:,4:6),state(:,10:12),tau(:,1:2),spring(:,1),feet(:,2),p,L);
+  [otherLimits,otherNodes]=gait_leg_limits(otherState(:,4:6),otherState(:,10:12),tau(:,3:4),spring(:,2),feet(:,4),p,L);
   c=[firstLimits;otherLimits;...
    max(-reaction(:,2))/(mass*p.g);max(abs(reaction(:,1))-p.frictionCoefficient*reaction(:,2))/(mass*p.g);(.001-d)/L;...
    max(vecnorm(feet(phases==1,1:2),2,2))/L;max(abs(feet(phases==1,2)))/L];
   % No impact reset: the next stance toe must already be on the ground and stationary.
   [g,J]=kinematics_stage4(E{2}*y(1:8),p); e=[e;g(14)/L;J(13:14,:)*E{2}*y(9:16)*timeRef/L];
+  if stage==8
+   % Whole-body COM velocity at touchdown includes both moving legs.
+   verticalMomentum=bodyMass*v(2);
+   for side=1:2
+    [~,jac]=kinematics_stage4(E{side}*q,p);
+    rows=[2:2:12,18:2:2*numel(p.linkMass)+4];
+    verticalMomentum=verticalMomentum+p.linkMass'*jac(rows,:)*E{side}*v;
+   end
+   support=phases==1;
+   supportTime=allT(support);
+   forces=reaction(support,:);
+   impulse=trapz(supportTime,forces,1);
+   heightChange=verticalMomentum/mass*duration-p.g*duration^2/2+...
+    trapz(supportTime,(duration-supportTime).*forces(:,2))/mass;
+   e=[e;reshape(forces([1,end],:)',[],1)/(mass*p.g);...
+    impulse(1)/(mass*p.g*duration);impulse(2)/(mass*p.g*duration)-1;heightChange/L];
+  end
   integralResidual=[];
   if stage==8
    % Trapezoidal weights within each phase, excluding the duplicated switch time.
@@ -397,6 +454,7 @@ writetable(array2table(data,'VariableNames',names),fullfile(folder,'trajectory.c
    'cost',objective,'momentCost',mc,'Ts',ts,'Tf',tf,'vx0',momentum/mass,'thetaL',atan2(rel(1),-rel(2)),'r0',norm(rel));
   if stage==8
    r.sampleResidual=sampleResidual;
+   r.nodeConstraints=pointResidual;
    r.integralResidual=integralResidual;
   end
  end
@@ -423,3 +481,5 @@ writetable(array2table(data,'VariableNames',names),fullfile(folder,'trajectory.c
    if contactCount, moment=moment-terms{1}.toeJacobian(:,3)'*reaction'; end
  end
 end
+
+
