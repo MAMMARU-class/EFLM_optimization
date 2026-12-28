@@ -112,11 +112,19 @@ if maxIterations>0
   phaseOpts=optimoptions(opts,'OutputFcn',@(x,values,state)track(x,values,state,progress,false,false));
   x=fmincon(@cost,best,[],[],[],[],lower,upper,@constraints,phaseOpts); retain(x);
  else
- progress=stage6_solver_progress('LSQ recovery',min(60,maxIterations),sprintf('Stage %d',stage));
- lsq=optimoptions('lsqnonlin','Display','off','MaxIterations',min(60,maxIterations),'FiniteDifferenceStepSize',1e-5,...
+ if stage==8 && isfield(seed,'resumeRecovery') && seed.resumeRecovery
+  x=x0;
+  recordRecovery('resume_best',x);
+ else
+ lsqLimit=min(60,maxIterations);
+ if stage==8, lsqLimit=min(500,maxIterations); end
+ progress=stage6_solver_progress('LSQ recovery',lsqLimit,sprintf('Stage %d',stage));
+ lsq=optimoptions('lsqnonlin','Display','off','MaxIterations',lsqLimit,'FiniteDifferenceStepSize',1e-5,...
   'OutputFcn',@(x,values,state)track(x,values,state,progress,false,true));
+ if stage==8, lsq.MaxFunctionEvaluations=200*lsqLimit; end
  x=lsqnonlin(@residual,x0,lower,upper,lsq); retain(x);
  if stage==8, recordRecovery('LSQ',x); end
+ end
  recoveryStart=x;
  for round=1:recoveryRounds
   if bestViolation<=1e-5, break; end
@@ -257,7 +265,18 @@ writetable(array2table(data,'VariableNames',names),fullfile(folder,'trajectory.c
  function [c,e]=relaxed(z), r=run(z(1:end-1)); c=[r.c;r.e;-r.e]-z(end); e=[]; end
  function v=recoveryCost(z)
   if stage==8
-   r=run(z); v=sum(r.integralResidual.^2); return
+   r=run(z);
+   if ~isfield(r,'nodeConstraints'), v=1e6; return; end
+   % Select by peak violation, then integrate that constraint alone.
+   sampleCount=numel(r.nodeConstraints);
+   [~,idx]=max([max(max(0,r.nodeConstraints),[],1)';abs(r.sampleResidual(sampleCount+1:end))]);
+   if idx<=size(r.nodeConstraints,2)
+    weighted=reshape(r.integralResidual(1:sampleCount),size(r.nodeConstraints));
+    v=sum(weighted(:,idx).^2);
+   else
+    v=r.integralResidual(sampleCount+idx-size(r.nodeConstraints,2))^2;
+   end
+   return
   end
   r=run(z(1:end-1)); a=[max(0,r.c);abs(r.e)];
   v=z(end)+.5*(sum(a)-max(a))/max(1,numel(a)-1);

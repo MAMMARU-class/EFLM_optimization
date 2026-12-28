@@ -48,6 +48,13 @@ for name=models
   save(fullfile(folder,'stage1','result.mat'),'result');
  end
  seed.stanceFolder=fullfile(folder,'stage1');
+ if ~options.directPerformance && strlength(string(options.resumeStage8))>0
+  prior=load(fullfile(string(options.resumeStage8),'best','result.mat'),'result');
+  assert(prior.result.stage==8 && prior.result.settings.springEnabled==s.settings.springEnabled,...
+   'The saved Stage 8 result belongs to a different model.');
+  seed.resumeVariables=prior.result.variables;
+  seed.resumeRecovery=true;
+ end
  if options.directPerformance
   assert(strlength(string(options.resumeStage8))>0,'Specify resumeStage8 to reuse the previous result.');
   prior=load(fullfile(string(options.resumeStage8),'result.mat'),'result');
